@@ -8,7 +8,10 @@ import com.coc.suncode.core.util.fileactions.SavePath
 import com.coc.suncode.interfaces.AccountSwitchState
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.InGamesVars
+import com.coc.suncode.jar.code.universal.awaitSwitchedGame
 import com.coc.suncode.jar.ui.schema.Schema
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Resolve exact neighbours, without wrapping or skipping a missing numbered save. */
 object RuntimeAccountSwitch {
@@ -88,6 +91,18 @@ object RuntimeAccountSwitch {
         if (!writeMemory(StorageKeys.ACCOUNT_NUMBER, save.number.toString())) {
             ShowMessage("已切号，但账号记忆保存失败，辅助保持暂停", isChecking = false)
             return false
+        }
+        // Export only after the newly launched account reaches the village.
+        try {
+            if (withTimeoutOrNull(60_000L) {
+                awaitSwitchedGame() && exportGameJson(afterSwitch = true)
+            } != true) {
+                ShowMessage("账号 $accountNumber 的村庄数据未更新，请查看游戏画面", isChecking = false)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ShowMessage.record("账号 $accountNumber 的村庄导出失败", throwable = error)
         }
         ShowMessage("已切换到账号 $accountNumber，辅助保持暂停", isChecking = false)
         return true

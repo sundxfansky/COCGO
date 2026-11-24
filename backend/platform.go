@@ -91,6 +91,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/v1/devices/{device}/config", s.deviceConfig)
 	mux.HandleFunc("/api/v1/devices/{device}/config/version", s.deviceConfigVersion)
 	mux.HandleFunc("GET /api/v1/devices/{device}/villages", s.listVillages)
+	mux.HandleFunc("POST /api/v1/devices/{device}/villages/imports", s.importVillage)
+	mux.HandleFunc("GET /api/v1/devices/{device}/villages/imports/{id}", s.getVillageImport)
 	mux.HandleFunc("GET /api/v1/devices/{device}/villages/{region}/{account}", s.deviceVillage)
 	mux.HandleFunc("PUT /api/v1/devices/{device}/villages/{region}/{account}", s.deviceVillage)
 	mux.HandleFunc("GET /api/v1/devices/{device}/control", s.handleDeviceControl)

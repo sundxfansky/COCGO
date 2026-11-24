@@ -146,10 +146,8 @@ function AccountDetail({ account, setAccount, onBack, config, onChange, disabled
   </>;
 }
 
-function Accounts({ config, onChange, disabled, onMessage, search }) {
+function Accounts({ config, onChange, disabled, onMessage, search, active = true, account, setAccount, query }) {
   const { schema, byKey } = useSchema();
-  const [account, setAccount] = useState(null);
-  const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [countDraft, setCountDraft] = useState(config.account_count);
   const count = countAccounts(config, schema);
@@ -163,40 +161,114 @@ function Accounts({ config, onChange, disabled, onMessage, search }) {
     for (let index = 1; index <= count; index++) next[`isopen${index}`] = invert && config[`isopen${index}`] === '1' ? '0' : '1';
     onChange(next);
   }
-  if (account) return <AccountDetail account={account} setAccount={setAccount} onBack={() => setAccount(null)} config={config} onChange={onChange} disabled={disabled} search={search}/>;
+  function openAccount(event, index) {
+    setAccount(index);
+    const viewport = event.currentTarget.closest('.settings-scroll');
+    if (viewport) viewport.scrollTop = 0;
+  }
+  if (account) return <AccountDetail account={account} setAccount={setAccount} onBack={(event) => openAccount(event, null)} config={config} onChange={onChange} disabled={disabled} search={search}/>;
+  if (!active) return null;
   return <>
     <Card title="管理账号" accent="teal" icon="users" help="每个账号都有独立的主世界与夜世界设置。调整账号数量不会删除隐藏账号的已有配置。">
-      <div className="account-tools"><label className="count-input">{byKey.account_count.displayName}<input type="number" min="1" max="10000" step="1" value={countDraft} disabled={disabled} onChange={(event) => setCountDraft(event.target.value)}/></label><button type="button" className="secondary" disabled={disabled || !Number.isInteger(Number(countDraft)) || Number(countDraft) < 1 || Number(countDraft) > 10000 || Number(countDraft) === count} onClick={() => onChange(normalizeConfig({ ...config, account_count: countDraft }, schema))}>更新数量</button><div className="button-group"><button type="button" className="text-button" disabled={disabled} onClick={() => selectAll(false)}>全部开启</button><button type="button" className="text-button" disabled={disabled} onClick={() => selectAll(true)}>反选</button></div></div>
+      <div className="account-tools">
+        <label className="count-input"><span>{byKey.account_count.displayName}</span><input type="number" min="1" max="10000" step="1" value={countDraft} disabled={disabled} onChange={(event) => setCountDraft(event.target.value)}/></label>
+        <button type="button" className="secondary" aria-label="更新数量" disabled={disabled || !Number.isInteger(Number(countDraft)) || Number(countDraft) < 1 || Number(countDraft) > 10000 || Number(countDraft) === count} onClick={() => onChange(normalizeConfig({ ...config, account_count: countDraft }, schema))}>更新</button>
+        <div className="button-group"><button type="button" className="text-button" disabled={disabled} onClick={() => selectAll(false)}>全部开启</button><button type="button" className="text-button" disabled={disabled} onClick={() => selectAll(true)}>反选</button></div>
+      </div>
     </Card>
     <AccountCopy config={config} onChange={onChange} disabled={disabled} onMessage={onMessage}/>
-    <div className="list-heading"><div><h2>我的账号 <span className="count-label">{count}</span></h2><span className="muted">{filtered.length} 个匹配账号</span></div><label className="search"><Icon name="search" size={18}/><input aria-label="搜索账号" placeholder="搜索序号或备注" value={query} onChange={(event) => setQuery(event.target.value)}/></label></div>
-    <div className="account-grid">{filtered.slice(currentPage * 12, (currentPage + 1) * 12).map((index) => <article className={`account-card ${config[`isopen${index}`] === '1' ? 'enabled' : ''}`} key={index}>
-      <div className="account-card-top"><span className="avatar">{String(index).padStart(2, '0')}</span><Toggle label={`账号 ${index}开启状态`} checked={config[`isopen${index}`] === '1'} disabled={disabled} onChange={(value) => onChange(updateSetting(config, `isopen${index}`, value ? '1' : '0'))}/></div>
-      <h3>{config[`remark${index}`] || `账号 ${index}`}</h3><p>{byKey.game_version?.options?.[Number(config[`game_version${index}`] || '0')] || '独立账号配置'}</p>
-      <button type="button" className="account-open" onClick={() => setAccount(index)}>{disabled ? '查看配置' : '编辑配置'}<Icon name="arrow" size={16}/></button>
-    </article>)}</div>
+    <div className="list-heading">
+      <div><h2>我的账号 <span className="count-label">{count}</span></h2>{query && <span className="muted">{filtered.length} 个匹配账号</span>}</div>
+    </div>
+    <div className="account-grid">{filtered.slice(currentPage * 12, (currentPage + 1) * 12).map((index) => {
+      const name = config[`remark${index}`] || `账号 ${index}`;
+      const gameVersion = byKey.game_version?.options?.[Number(config[`game_version${index}`] || '0')];
+      const open = config[`isopen${index}`] === '1';
+      const toggle = <Toggle label={`账号 ${index}开启状态`} checked={open} disabled={disabled} onChange={(value) => onChange(updateSetting(config, `isopen${index}`, value ? '1' : '0'))}/>;
+      return <article className={`account-card ${open ? 'enabled' : ''}`} key={index}>
+          <button type="button" className="compact-account-open" onClick={(event) => openAccount(event, index)} title={name}>
+            <span className="avatar">{String(index).padStart(2, '0')}</span><span className="compact-account-name">{name}</span>
+            {gameVersion && <span className="compact-account-version">{gameVersion}</span>}
+            <Icon name="arrow" size={14}/>
+          </button>
+          {toggle}
+      </article>;
+    })}</div>
     {filtered.length === 0 && <div className="empty-state"><Icon name="search" size={28}/><h3>没有找到账号</h3><p>试试其他序号或备注。</p></div>}
-    <div className="pagination"><button type="button" className="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button type="button" className="secondary" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>下一页</button></div>
+    {(pages > 1) && <div className="pagination"><button type="button" className="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button type="button" className="secondary" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
   </>;
 }
 
-function SettingsEditorContent({ config, onChange, readOnly, busy, onMessage, homeContent, deviceTools }) {
+function SettingsEditorContent({ config, onChange, readOnly, busy, onMessage, homeContent, beforePanel, page: selected, onPageChange, toolsContent, villageContent }) {
   const { globalSettings } = useSchema();
   const tabsId = useId();
-  const [tab, setTab] = useState(0);
   const [search, setSearch] = useState('');
+  const [account, setAccount] = useState(null);
+  const [accountQuery, setAccountQuery] = useState('');
   const disabled = readOnly || busy;
   const groups = [
     { title: '运行偏好', icon: 'settings', accent: 'blue', settings: globalSettings.filter((setting) => GENERAL_KEYS.has(setting.key)) },
     { title: '启动与更新', icon: 'bolt', accent: 'amber', settings: globalSettings.filter((setting) => START_KEYS.has(setting.key)) },
     { title: '批量创建', icon: 'users', accent: 'violet', settings: globalSettings.filter((setting) => BATCH_KEYS.has(setting.key)) },
-    { title: '其他设置', icon: 'settings', accent: 'teal', settings: globalSettings.filter((setting) => !INTERNAL_GLOBALS.has(setting.key) && !GENERAL_KEYS.has(setting.key) && !START_KEYS.has(setting.key) && !BATCH_KEYS.has(setting.key) && !(deviceTools && DEVICE_TOOL_KEYS.has(setting.key))) },
+    { title: '其他设置', icon: 'settings', accent: 'teal', settings: globalSettings.filter((setting) => !INTERNAL_GLOBALS.has(setting.key) && !GENERAL_KEYS.has(setting.key) && !START_KEYS.has(setting.key) && !BATCH_KEYS.has(setting.key) && !DEVICE_TOOL_KEYS.has(setting.key)) },
   ];
+  const tabs = [
+    { label: '主页设置', short: '主页', icon: 'home' },
+    { label: '账号设置', short: '账号', icon: 'users' },
+    { label: '设备工具', short: '工具', icon: 'settings' },
+    { label: '村庄详情', short: '村庄', icon: 'shield' },
+  ];
+  const searchAccounts = selected === 1 && !account;
+  const searchValue = searchAccounts ? accountQuery : search;
+  const searchLabel = searchAccounts ? '搜索账号' : '搜索设置项';
+  const setSearchValue = searchAccounts ? setAccountQuery : setSearch;
+
+  function selectTab(index, button) {
+    if (index === selected) return;
+    onPageChange(index);
+    const viewport = button.closest('.settings-scroll');
+    if (viewport) viewport.scrollTop = 0;
+  }
+
+  function handleTabKey(event) {
+    const offsets = { ArrowLeft: -1, ArrowRight: 1 };
+    if (!(event.key in offsets) && !['Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (selected + offsets[event.key] + tabs.length) % tabs.length;
+    selectTab(next, event.currentTarget);
+    document.getElementById(`${tabsId}-tab-${next}`)?.focus({ preventScroll: true });
+  }
+
+  const visibleGroups = groups.filter((group) => group.settings.some((setting) => matches(setting, search)));
   return <>
-    <div className="navigation-row"><div className="tabs" role="tablist" aria-label="设置页面">{[{ label: '主页设置', icon: 'home' }, { label: '账号设置', icon: 'users' }].map((item, index) => <button type="button" key={item.label} id={`${tabsId}-tab-${index}`} role="tab" aria-selected={tab === index} aria-controls={`${tabsId}-panel-${index}`} tabIndex={tab === index ? 0 : -1} onClick={() => setTab(index)} onKeyDown={(event) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - tab; setTab(next); document.getElementById(`${tabsId}-tab-${next}`)?.focus(); } }}><Icon name={item.icon} size={18}/>{item.label}</button>)}</div><label className="search setting-search"><Icon name="search" size={18}/><input value={search} aria-label="搜索设置项" placeholder="搜索设置项" onChange={(event) => setSearch(event.target.value)}/>{search && <button type="button" aria-label="清空设置搜索" className="icon-button" onClick={() => setSearch('')}><Icon name="close" size={14}/></button>}</label></div>
-    <div role="tabpanel" id={`${tabsId}-panel-${tab}`} aria-labelledby={`${tabsId}-tab-${tab}`} className="tab-panel">
-      {tab === 0 ? <>{homeContent}<div className="home-grid">{groups.filter((group) => group.settings.some((setting) => matches(setting, search))).map((group) => <Card key={group.title} title={group.title} icon={group.icon} accent={group.accent}><FieldGrid settings={group.settings} config={config} onChange={onChange} disabled={disabled} search={search}/></Card>)}</div>{search && !groups.some((group) => group.settings.some((setting) => matches(setting, search))) && <div className="empty-state"><p>没有匹配的主页设置。账号内设置可以在账号详情中搜索。</p></div>}</> : <Accounts config={config} onChange={onChange} disabled={disabled} onMessage={onMessage} search={search}/>}
+    <div className="navigation-row">
+      <div className="tabs" role="tablist" aria-label="设置页面">{tabs.map((item, index) =>
+        <button type="button" key={item.label} id={`${tabsId}-tab-${index}`} role="tab" aria-label={item.label}
+          aria-selected={selected === index} aria-controls={`${tabsId}-panel-${index}`} tabIndex={selected === index ? 0 : -1}
+          onClick={(event) => selectTab(index, event.currentTarget)} onKeyDown={handleTabKey}><Icon name={item.icon} size={16}/>{item.short}</button>)}</div>
+      {selected < 2 && <label className="search setting-search"><Icon name="search" size={16}/>
+        <input type="search" value={searchValue} aria-label={searchLabel} placeholder={searchLabel} onChange={(event) => setSearchValue(event.target.value)}/>
+        {searchValue && <button type="button" aria-label="清空搜索" className="icon-button" onClick={() => setSearchValue('')}><Icon name="close" size={14}/></button>}
+      </label>}
     </div>
+    {beforePanel}
+    {tabs.map((item, index) => <div key={item.label} role="tabpanel" id={`${tabsId}-panel-${index}`}
+      aria-labelledby={`${tabsId}-tab-${index}`} className="tab-panel" hidden={selected !== index}>
+      {index === 0 && <>{homeContent}
+        {selected === 0 && <>
+          <div className="home-grid">{visibleGroups.map((group) =>
+            <Card key={group.title} title={group.title} icon={group.icon} accent={group.accent}>
+              <FieldGrid settings={group.settings} config={config} onChange={onChange} disabled={disabled} search={search}/>
+            </Card>)}</div>
+          {search && !visibleGroups.length && <div className="empty-state"><p>没有匹配的主页设置。账号内设置可以在账号详情中搜索。</p></div>}
+        </>}
+      </>}
+      {index === 1 && <Accounts config={config} onChange={onChange} disabled={disabled} onMessage={onMessage} search={search}
+        active={selected === 1} account={account} setAccount={setAccount} query={accountQuery}/>}
+      {index === 2 && toolsContent}
+      {index === 3 && villageContent}
+    </div>)}
   </>;
 }
 

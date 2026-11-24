@@ -13,13 +13,11 @@ internal object CocVillageParser {
     private val playerTag = Regex("#[A-Za-z0-9]{2,16}")
     private val groups = listOf(
         "buildings", "traps", "units", "siege_machines", "heroes", "spells", "pets",
-        "equipment", "helpers", "guardians", "decos", "obstacles", "house_parts", "skins",
-        "sceneries", "buildings2", "traps2", "units2", "heroes2", "decos2", "obstacles2",
-        "skins2", "sceneries2"
+        "equipment", "helpers", "guardians", "buildings2", "traps2", "units2", "heroes2"
     )
     private val boostKeys = listOf(
         "builder_boost", "builder_consumable", "lab_boost", "lab_consumable",
-        "pet_boost", "clocktower_boost", "clocktower_cooldown"
+        "pet_boost", "clocktower_boost", "clocktower_cooldown", "helper_cooldown"
     )
     const val MAX_BYTES = 1_000_000
     private const val MAX_ROWS = 4_000
@@ -46,12 +44,13 @@ internal object CocVillageParser {
             for (value in root.array(group)) {
                 val row = item(group, value) ?: continue
                 add(row)
-                if (group != "buildings" && group != "buildings2") continue
+                if (!value.isJsonObject || (group != "buildings" && group != "buildings2")) continue
                 // Crafting stations export defense types and their modules inside the parent building.
                 val building = row.get("id").asInt
                 for (variant in value.asJsonObject.array("types")) {
                     val defense = item(group, variant, parent = building) ?: continue
                     add(defense)
+                    if (!variant.isJsonObject) continue
                     for (module in variant.asJsonObject.array("modules")) {
                         item(group, module, parent = defense.get("id").asInt)?.let(::add)
                     }
@@ -87,6 +86,10 @@ internal object CocVillageParser {
             fields?.get("weapon").integer(1L..100L)?.let { addProperty("weapon", it) }
             fields?.get("gear_up").integer(1L..100L)?.let { addProperty("gearUp", it) }
             fields?.get("helper_cooldown").integer(1L..MAX_SECONDS)?.let { addProperty("cooldown", it) }
+            fields?.get("helper_timer").integer(1L..MAX_SECONDS)?.let { addProperty("helperSeconds", it) }
+            val recurring = fields?.get("helper_recurrent") ?: fields?.get("recurrent_helper")
+            if (recurring.isTrue()) addProperty("helperRecurring", true)
+            if (fields?.get("extra").isTrue()) addProperty("extra", true)
             parent?.let { addProperty("parent", it) }
         }
     }
@@ -99,6 +102,9 @@ internal object CocVillageParser {
 
     private fun JsonObject.array(key: String): Iterable<JsonElement> =
         get(key)?.takeIf { it.isJsonArray }?.asJsonArray ?: emptyList()
+
+    private fun JsonElement?.isTrue(): Boolean =
+        this?.takeIf { it.isJsonPrimitive }?.asString?.equals("true", ignoreCase = true) == true
 
     // Numeric strings are present in some exports. Ignore invalid values without dropping adjacent entries.
     private fun JsonElement?.integer(range: LongRange): Long? =

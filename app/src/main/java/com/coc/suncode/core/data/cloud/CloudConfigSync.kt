@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -29,6 +30,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import kotlin.coroutines.resumeWithException
 
 /** Checks only the remote version until a different configuration needs to be downloaded. */
@@ -50,6 +52,9 @@ class CloudConfigSync(
     private var job: Job? = null
     private var authorizationJob: Job? = null
     private var controlJob: Job? = null
+    private var villageJob: Job? = null
+    private val villageWakeup = Channel<Unit>(Channel.CONFLATED)
+    private val villageQueuePrefix = "village_" + CloudConfigPolicy.digest("$endpoint:$token:$deviceId") + "_"
 
     internal suspend fun publishVillage(slot: CocVillageExports.Slot, snapshot: JsonObject) {
         // Registration is idempotent and can race the first configuration poll after enabling sync.
@@ -58,6 +63,44 @@ class CloudConfigSync(
             addProperty("name", deviceName)
         })
         getJson("/devices/$deviceId/villages/${slot.region}/${slot.account}", "PUT", snapshot)
+    }
+
+    internal fun queueVillage(slot: CocVillageExports.Slot) {
+        // Persist references to local files so retries survive a process restart.
+        val key = "$villageQueuePrefix${slot.region}/${slot.account}"
+        synchronized(villageQueueLock) {
+            versions.edit().putString(key, UUID.randomUUID().toString()).apply()
+        }
+        villageWakeup.trySend(Unit)
+    }
+
+    private suspend fun publishQueuedVillages() {
+        villageWakeup.trySend(Unit)
+        for (wakeup in villageWakeup) {
+            val queued = synchronized(villageQueueLock) {
+                versions.all.filterKeys { it.startsWith(villageQueuePrefix) }
+            }
+            var retry = false
+            for ((key, revision) in queued) {
+                val slot = key.removePrefix(villageQueuePrefix).split('/')
+                try {
+                    val source = CocVillageExports.Slot(slot[0], slot[1].toInt())
+                    CocVillageExports.read(source)?.let { publishVillage(source, it) }
+                    synchronized(villageQueueLock) {
+                        // Keep a new export that arrived while the first upload was running.
+                        if (versions.getString(key, null) == revision) versions.edit().remove(key).apply()
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    retry = true
+                }
+            }
+            if (retry) {
+                delay(5_000L)
+                villageWakeup.trySend(Unit)
+            }
+        }
     }
 
     fun start(scope: CoroutineScope) {
@@ -93,6 +136,7 @@ class CloudConfigSync(
         }
         authorizationJob = scope.launch(Dispatchers.IO) { pollAuthorization() }
         controlJob = scope.launch(Dispatchers.IO) { pollControls() }
+        villageJob = scope.launch(Dispatchers.IO) { publishQueuedVillages() }
     }
 
     private suspend fun pollControls() {
@@ -208,9 +252,14 @@ class CloudConfigSync(
         authorizationJob = null
         controlJob?.cancel()
         controlJob = null
+        villageJob?.cancel()
+        villageJob = null
     }
 
-    private companion object { const val MAX_CONFIG_BYTES = 8 * 1024 * 1024L }
+    private companion object {
+        const val MAX_CONFIG_BYTES = 8 * 1024 * 1024L
+        val villageQueueLock = Any()
+    }
 }
 
 /** Cancel the underlying socket when its owning sync job is stopped. */

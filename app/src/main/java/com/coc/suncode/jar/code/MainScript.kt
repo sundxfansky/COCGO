@@ -12,6 +12,7 @@ import com.coc.suncode.jar.code.mainbase.playMainBase
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.universal.smalltools.StorageKeys
+import com.coc.suncode.jar.code.universal.smalltools.exportGameJson
 import com.coc.suncode.jar.code.universal.smalltools.getConfigOrStop
 import com.coc.suncode.jar.code.universal.smalltools.readMemory
 import com.coc.suncode.jar.code.universal.smalltools.writeMemory
@@ -75,6 +76,7 @@ suspend fun runMainScript() {
     // Track elapsed time for periodic hot update checks (updateOption 2)
     var lastUpdateCheckTime = System.currentTimeMillis()
     var nextUpdateInterval = (2 * 3600_000L) + (Math.random() * 3600_000L).toLong()
+    var exportAfterSwitch = false
     while (currentCoroutineContext().isActive) {
         FeatureRuntime.requireLogin()
 //        runTestCode()
@@ -91,6 +93,10 @@ suspend fun runMainScript() {
                 ShowMessage("进入游戏失败")
                 return@stepBlock
             }
+
+            val switched = exportAfterSwitch
+            exportAfterSwitch = false
+            if (!exportGameJson(afterSwitch = switched)) return@stepBlock
 
             if (!playBuilderBase()) {
                 ShowMessage("夜世界对战完成，准备进入主世界")
@@ -113,6 +119,7 @@ suspend fun runMainScript() {
         val searchOrder = ((InGamesVars.currentAccountNumber + 1)..accountTotal) + (accountStart..InGamesVars.currentAccountNumber)
         val nextAccount = findAndActivateAccount(searchOrder, isBatchCreate) ?: return
 
+        val previousAccount = InGamesVars.currentGameVersion to InGamesVars.currentAccountNumber
         InGamesVars.currentAccountNumber = nextAccount
         writeMemory(StorageKeys.ACCOUNT_NUMBER, nextAccount.toString())
         // In batch-create mode, force GLOBAL version for all accounts
@@ -124,6 +131,7 @@ suspend fun runMainScript() {
                     ?: logAndRestart("${Schema.ACCOUNT_SETTINGS.GAME_VERSION.displayName} 必须是数字，请检查配置")
             )
         }
+        exportAfterSwitch = exportAfterSwitch || previousAccount != (InGamesVars.currentGameVersion to nextAccount)
     }
 }
 

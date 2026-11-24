@@ -45,7 +45,7 @@ export function LocalQuickSwitch() {
       setWorking(false);
     }
   }
-  return <Card title="快速切号" icon="users" className="runtime-card">
+  return <Card title="快速切号" icon="users" className="runtime-card local-quick-switch">
     <div className="actions"><SwitchButtons runtime={runtime} disabled={working || !runtime?.ready || runtime.busy} onSwitch={change}/></div>
     {working && <p role="status">正在切号…</p>}
     {!working && runtime?.ready && !runtime.previousAccount && !runtime.nextAccount && <p>暂无可切换的相邻账号存档。</p>}
@@ -112,14 +112,12 @@ export default function RemoteRuntimeControls({ device, token }) {
     failed: command.message || '设备操作失败',
     expired: '设备操作超时，请检查当前状态后重试',
   }[command.status];
-  return <Card title="运行控制" icon="bolt" className="runtime-card">
-    <p role="status">{status}</p>
+  return <Card title="运行控制" subtitle={<span role="status">{status}</span>} icon="bolt" className="runtime-card server-runtime">
     <div className="actions">
       <button type="button" disabled={disabled || runtime?.playing} onClick={() => send('start')}>开始</button>
       <button type="button" className="secondary" disabled={disabled || (!runtime?.playing && !runtime?.autoRun)} onClick={() => send('pause')}>暂停</button>
       <button type="button" className="secondary" disabled={disabled} onClick={() => setConfirmEnd(true)}>结束</button>
       <div className="runtime-switch" role="group" aria-label="快速切号">
-        <span>快速切号</span>
         <SwitchButtons runtime={runtime} disabled={disabled} onSwitch={(account) => send('switch', account)}/>
       </div>
     </div>

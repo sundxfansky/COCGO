@@ -165,12 +165,14 @@ fun SettingsWebPanel(
                             val method = envelope.get("method")?.asString.orEmpty()
                             val params = envelope.getAsJsonObject("params") ?: JsonObject()
                             // Keep the page and its draft mounted while capturing the layer underneath.
-                            val result = if (method == "submitFeedback" && visibility == View.VISIBLE) {
-                                check(BuildConfig.BASE_URL.isNotBlank()) { "宿主未配置反馈服务" }
+                            val result = if (method in setOf("submitFeedback", "switchRuntimeAccount") && visibility == View.VISIBLE) {
                                 visibility = View.INVISIBLE
                                 try {
-                                    prepareFeedback.value()
-                                    delay(300)
+                                    if (method == "submitFeedback") {
+                                        check(BuildConfig.BASE_URL.isNotBlank()) { "宿主未配置反馈服务" }
+                                        prepareFeedback.value()
+                                        delay(300)
+                                    }
                                     currentRequest.value(method, params)
                                 } finally {
                                     visibility = View.VISIBLE

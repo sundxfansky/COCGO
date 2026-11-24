@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** Process-owned sync remains active while the floating services outlive MainActivity. */
@@ -41,6 +42,13 @@ object CloudSyncManager {
     internal suspend fun publishVillage(slot: CocVillageExports.Slot, snapshot: JsonObject) {
         val connection = sync ?: throw IllegalStateException("请先在主页设置中启用远端同步")
         connection.publishVillage(slot, snapshot)
+    }
+
+    /** Called by the active script after the host Root worker commits the exported file. */
+    suspend fun queueVillageExport(region: String, account: Int) {
+        val slot = CocVillageExports.Slot(region, account)
+        CocVillageExports.invalidate(slot)
+        withContext(Dispatchers.Main.immediate) { sync?.queueVillage(slot) }
     }
 
     fun stop() {

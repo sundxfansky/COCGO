@@ -3,6 +3,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 export function Icon({ name, size = 20, ...props }) {
   const paths = {
     sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
+    shield: <path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/>,
     home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-8h6v8"/></>,
     users: <><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M17 5a3 3 0 0 1 0 6m2 10v-3a6 6 0 0 0-2-4"/></>,
     cloud: <path d="M6 18a5 5 0 0 1-.4-10 7 7 0 0 1 13.3 1A4.5 4.5 0 0 1 18.5 18H6Z"/>,
@@ -14,9 +15,11 @@ export function Icon({ name, size = 20, ...props }) {
     close: <path d="m6 6 12 12M6 18 18 6"/>,
     save: <><path d="M5 3h12l4 4v14H3V3h2Z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/></>,
     refresh: <><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3"/></>,
-    shield: <><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="m8 12 3 3 5-6"/></>,
     bolt: <path d="m13 2-9 12h7l-1 8 10-13h-8z"/>,
     copy: <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></>,
+    play: <path d="M8 5v14l11-7z"/>,
+    pause: <path d="M9 5v14m6-14v14"/>,
+    exit: <><path d="M11 4H5v16h6m2-8h8m-3-3 3 3-3 3"/></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>{paths[name] || paths.settings}</svg>;
 }
@@ -84,7 +87,7 @@ export function EmbeddedSelect({ id, label, value, options, disabled, onChange }
   return <>
     <button type="button" id={id} className="select-trigger" disabled={disabled} onClick={open}
       aria-label={`${label}，${selectedLabel}`} aria-haspopup="dialog" aria-expanded={expanded} aria-controls={popupId}>
-      <span>{selectedLabel}</span><Icon name="arrow" size={14}/>
+      <span title={selectedLabel}>{selectedLabel}</span><Icon name="arrow" size={14}/>
     </button>
     <dialog ref={popup} id={popupId} className="select-popup" aria-label={label}
       onClose={() => setExpanded(false)}
@@ -104,7 +107,11 @@ export function EmbeddedSelect({ id, label, value, options, disabled, onChange }
   </>;
 }
 
-export function Card({ title, subtitle, icon = 'settings', accent = 'blue', help, children, className = '' }) {
+export function Card({ title, subtitle, icon = 'settings', accent = 'blue', help, children, className = '', collapsible = false }) {
+  if (collapsible) return <details className={`card tool-disclosure accent-${accent} ${className}`}>
+    <summary><span className="card-icon"><Icon name={icon}/></span><h2>{title}</h2><Icon name="arrow" size={15}/></summary>
+    <div className="module-body">{help && <Help label={`${title}说明`}>{help}</Help>}{children}</div>
+  </details>;
   return <section className={`card accent-${accent} ${className}`}>
     <div className="card-heading"><span className="card-icon"><Icon name={icon}/></span><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><Help label={`${title}说明`}>{help}</Help></div>
     {children}

@@ -27,7 +27,12 @@ import kotlinx.coroutines.delay
  * Waits for the game to enter the main screen within a specified timeout.
  * Returns true if successful, false if it times out.
  */
-suspend fun enterMainScreen(isDoubleCheck: Boolean = false): Boolean {
+suspend fun enterMainScreen(isDoubleCheck: Boolean = false): Boolean =
+    awaitMainScreen(isDoubleCheck, recoverGame = true)
+
+internal suspend fun awaitSwitchedGame(): Boolean = awaitMainScreen(isDoubleCheck = true, recoverGame = false)
+
+private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean): Boolean {
     // 1. Initialize the start time
     val startTime = System.currentTimeMillis()
     // 2. Get the timeout duration from GlobalVars (assumed to be in seconds)
@@ -52,7 +57,7 @@ suspend fun enterMainScreen(isDoubleCheck: Boolean = false): Boolean {
         }
         // 3. Insert your logic to check if the main screen is actually visible
         if (!isGameAtFront()) {
-            runGame()
+            if (recoverGame) runGame()
         } else {
             if (isInHomePage()) {
                 if (!isDoubleCheck) {
@@ -96,7 +101,7 @@ suspend fun enterMainScreen(isDoubleCheck: Boolean = false): Boolean {
     }
 
     // Return false if the loop finishes without finding the main screen
-    killGame()
+    if (recoverGame) killGame()
     return false
 }
 

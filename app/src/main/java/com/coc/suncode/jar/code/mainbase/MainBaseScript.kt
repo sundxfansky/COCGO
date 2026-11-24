@@ -5,7 +5,6 @@ import com.coc.suncode.jar.code.clancapital.playClanCapital
 import com.coc.suncode.jar.code.mainbase.daily.collectVillagerCommission
 import com.coc.suncode.jar.code.mainbase.league.playClanLeague
 import com.coc.suncode.jar.code.mainbase.league.playTournament
-import com.coc.suncode.jar.code.universal.smalltools.exportGameJson
 import com.coc.suncode.jar.features.FeatureRuntime
 import com.coc.suncode.jar.code.mainbase.others.zoomSmallMainBase
 import com.coc.suncode.jar.code.universal.smalltools.enterMainBase
@@ -17,7 +16,6 @@ suspend fun playMainBase(): Boolean {
     // Disabling a world skips every action in its module, including training and maintenance.
     if (!getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.ENABLED.key)) return true
     if (!enterMainBase()) return false
-    if (!exportGameJson()) return false
 
     // The core handles this new action for compatibility with existing collection plug-ins.
     if (FeatureRuntime.isEnabled("collection") && !collectVillagerCommission()) return false

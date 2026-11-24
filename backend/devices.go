@@ -50,7 +50,17 @@ func initDevices(db *sql.DB) error {
 			region TEXT NOT NULL,
 			account INTEGER NOT NULL,
 			payload TEXT NOT NULL,
+			updated_at INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY(user_id,device_id,region,account),
+			FOREIGN KEY(user_id,device_id) REFERENCES devices(user_id,id)
+		);
+		CREATE TABLE IF NOT EXISTS device_village_imports(
+			user_id INTEGER NOT NULL,
+			device_id TEXT NOT NULL,
+			id TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY(user_id,device_id,id),
 			FOREIGN KEY(user_id,device_id) REFERENCES devices(user_id,id)
 		);
 		INSERT OR IGNORE INTO devices(user_id,id,name,updated_at)
@@ -60,6 +70,14 @@ func initDevices(db *sql.DB) error {
 			INSERT OR IGNORE INTO devices(user_id,id,name,updated_at)
 				VALUES(NEW.user_id,'default','默认设备',NEW.updated_at);
 		END;`)
+	if err != nil {
+		return err
+	}
+	// Existing published snapshots have only the export timestamp available.
+	_, err = db.Exec(`ALTER TABLE device_villages ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column name") {
+		return nil
+	}
 	return err
 }
 

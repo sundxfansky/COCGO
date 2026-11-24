@@ -15,6 +15,7 @@ class CocVillageParserTest {
                 {"data":1000001,"lvl":"17","weapon":3,"timer":120},
                 {"data":1000097,"types":[{"data":103000011,"modules":[{"data":102000033,"lvl":0}]}]},
                 {"data":1000009,"lvl":16,"cnt":32},
+                {"data":99999999,"lvl":1},
                 null
               ],
               "buildings2":[{"data":1000034,"lvl":10}],
@@ -30,12 +31,13 @@ class CocVillageParserTest {
         assertFalse(result.has("session"))
         val rows = result.getAsJsonArray("items").map { it.asJsonObject }
             .associateBy { it.get("id").asInt }
-        assertEquals(9, rows.size)
+        assertEquals(8, rows.size)
         assertEquals(120, rows.getValue(1000001).get("seconds").asInt)
         assertEquals(32, rows.getValue(1000009).get("count").asInt)
         assertEquals(0, rows.getValue(102000033).get("level").asInt)
         assertEquals(103000011, rows.getValue(102000033).get("parent").asInt)
-        assertEquals("skins", rows.getValue(99999999).get("group").asString)
+        assertEquals("buildings", rows.getValue(99999999).get("group").asString)
+        assertFalse(rows.containsKey(52000268))
         assertEquals(1, result.getAsJsonObject("boosts").size())
     }
 

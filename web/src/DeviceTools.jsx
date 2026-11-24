@@ -2,7 +2,6 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Card, EmbeddedSelect, Modal } from './components.jsx';
 import { settingValue } from './model.js';
 import { apiRequest, nativeRequest } from './transport.js';
-import VillageDetails from './VillageDetails.jsx';
 import { LocalQuickSwitch } from './RuntimeControls.jsx';
 
 function AuthorizationLibrary({ setting, config, onChange, disabled, version, onVersion }) {
@@ -44,7 +43,7 @@ function AuthorizationLibrary({ setting, config, onChange, disabled, version, on
 
   const current = status?.slot === slot ? status : null;
   const locked = disabled || pending || current?.busy;
-  return <Card title="QQ 全局授权库" icon="users" accent="teal">
+  return <Card title="QQ 全局授权库" icon="users" accent="teal" collapsible>
     <div className="field-grid">
       <label>{setting.displayName}<input type="number" inputMode="numeric" min="1" max="10000" step="1"
         value={slot} disabled={locked} onChange={(event) => onChange(setting.key, event.target.value)}/></label>
@@ -96,7 +95,7 @@ function FeaturePlugins({ configRevision }) {
     }
   }
 
-  return <Card title="功能插件" accent="violet">
+  return <Card title="功能插件" accent="violet" collapsible>
     {plugins ? <>
       <div className="device-plugin-list">
         {plugins.map((plugin) => <div className="device-plugin" key={plugin.id}>
@@ -149,7 +148,7 @@ function GameSaves({ settings, config, onChange, disabled, readOnly, server = fa
   }
 
   const locked = disabled || busy;
-  return <Card title="存档工具" icon="copy" accent="amber">
+  return <Card title="存档工具" icon="copy" accent="amber" collapsible>
     <div className="field-grid">
       <div><label htmlFor={id}>{version.displayName}</label>{server ?
         <select id={id} value={region} disabled={locked} onChange={(event) => onChange(version.key, event.target.value)}>
@@ -189,7 +188,7 @@ function ScreenshotFeedback({ activity }) {
       setBusy(false);
     }
   }
-  return <Card title="截屏反馈" icon="settings">
+  return <Card title="截屏反馈" icon="settings" collapsible>
     <p>{activity
       ? '提交时会暂时退到上一页面并截屏。请先打开要反馈的页面，提交后再返回这里查看结果。'
       : '请先打开要反馈的页面。提交时设置窗会暂时隐藏，并发送当前屏幕截图。'}</p>
@@ -202,11 +201,8 @@ export default function DeviceTools({ catalog, config, onChange, readOnly, busy,
   const settings = Object.fromEntries(catalog.modules.find((module) => module.scope === 'GLOBAL').settings.map((setting) => [setting.key, setting]));
   const edit = (key, value) => onChange({ ...config, [key]: value });
   const featureRevision = readOnly ? version : null;
-  const exportLabel = catalog.modules.flatMap((module) => module.settings)
-    .find((setting) => setting.key === 'export_game_json')?.displayName;
   return <div className="device-tools">
     <LocalQuickSwitch/>
-    <VillageDetails config={config} exportLabel={exportLabel} canPublish={readOnly}/>
     {!readOnly && settings.qq_account_slot && <AuthorizationLibrary setting={settings.qq_account_slot} config={config}
       onChange={edit} disabled={busy} version={version} onVersion={onVersion}/>}
     <FeaturePlugins configRevision={featureRevision}/>
@@ -282,7 +278,7 @@ function RemoteAuthorization({ setting, config, onChange, disabled, deviceId, to
   const progress = status?.status === 'running' && !qr && status?.qrUntil
     ? '二维码已过期，请在设备上刷新。'
     : remoteAuthorizationMessages[status?.status];
-  return <Card title="QQ 授权" icon="users" accent="teal">
+  return <Card title="QQ 授权" icon="users" accent="teal" collapsible>
     <div className="field-grid">
       <label>{setting.displayName}<input type="number" inputMode="numeric" min="1" max="10000" step="1"
         disabled={disabled || starting} value={slot} onChange={(event) => onChange(setting.key, event.target.value)}/></label>
@@ -310,8 +306,7 @@ export function ServerDeviceTools({ catalog, config, onChange, busy, deviceId, t
     onChange(next);
   }
   return <div className="device-tools">
-    <VillageDetails config={config} deviceId={deviceId} token={token}/>
-    {catalog.featurePlugins?.length > 0 && <Card title="功能插件" accent="violet">
+    {catalog.featurePlugins?.length > 0 && <Card title="功能插件" accent="violet" collapsible>
       <div className="field-grid">
         {catalog.featurePlugins.map((plugin) => {
           const key = `feature_plugin_enabled_${plugin.id}`;

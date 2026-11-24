@@ -6,12 +6,15 @@ import com.coc.suncode.BuildConfig
 import com.coc.suncode.core.data.cloud.CloudSyncManager
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.data.village.CocVillageExports
+import com.coc.suncode.core.data.village.CocVillageImports
+import com.coc.suncode.core.data.village.CocVillageParser
 import com.coc.suncode.core.qq.QqAuthorizationManager
 import com.coc.suncode.core.system.hotupdate.ApkUpdate
 import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.ui.floatingwindows.BotRuntime
 import com.coc.suncode.core.ui.floatingwindows.RuntimeControls
+import com.coc.suncode.core.util.basic.ClipboardHelper
 import com.coc.suncode.core.util.basic.ShowMessage
 import com.coc.suncode.core.util.exit.AppExitHelper
 import com.coc.suncode.core.util.fileactions.GameSaveTools
@@ -69,7 +72,21 @@ class WebSettingsSession(
             JsonObject()
         }
         "getFeaturePlugins" -> featureState()
-        "listVillageExports" -> withContext(Dispatchers.IO) { CocVillageExports.list() }
+        "listVillageExports" -> withContext(Dispatchers.IO) {
+            CocVillageExports.list().apply {
+                CocVillageImports.list(context).forEach { getAsJsonArray("exports").add(it) }
+            }
+        }
+        "readVillageClipboard" -> {
+            val text = ClipboardHelper.readClipboard()?.text.orEmpty()
+            require(text.toByteArray(Charsets.UTF_8).size <= CocVillageParser.MAX_BYTES) { "游戏 JSON 超过 1 MB" }
+            JsonObject().apply { addProperty("text", text) }
+        }
+        "importVillage" -> withContext(Dispatchers.IO) { CocVillageImports.save(context, params.string("json"), params.string("region")) }
+        "getVillageImport" -> withContext(Dispatchers.IO) {
+            CocVillageImports.read(context, params.string("id"))
+                ?: throw SettingsRequestException(404, "找不到这份村庄记录")
+        }
         "getVillageExport", "publishVillageExport" -> villageExport(params, publish = method == "publishVillageExport")
         "changeFeaturePlugin" -> changeFeature(params)
         "getQqAuthorizationStatus" -> qqStatus(slot(params))

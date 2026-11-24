@@ -1,6 +1,6 @@
 COC village catalog and artwork
 
-ClashKing Assets is the primary source for item metadata, Chinese names and images.
+ClashKing Assets is the primary source for item metadata, Chinese names, images, and boost icons.
 https://github.com/ClashKingInc/ClashKingAssets/tree/9446c022333c591c4cab4422d745f4e90b1d3b00
 See LICENSE-CLASHKING.txt for the GPLv3 text.
 

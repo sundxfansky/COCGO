@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.qq.QqAuthorizationManager
 import com.coc.suncode.core.system.hotupdate.HotUpdateManager
+import com.coc.suncode.core.util.basic.AccountSwitchInteraction
 import com.coc.suncode.core.util.exit.AppExitHelper.restoreDefaultInputMethod
 import com.coc.suncode.interfaces.AccountSwitchState
 import com.coc.suncode.interfaces.RuntimeAccountSwitcher
@@ -92,7 +93,7 @@ internal object RuntimeControls {
             BotRuntime.stop()
             // The previous bot may have released its own login flag while stopping.
             GlobalVars.isSwitchingAccount = true
-            val switched = withContext(Dispatchers.IO) {
+            val switched = withContext(Dispatchers.IO + AccountSwitchInteraction) {
                 restoreDefaultInputMethod()
                 switcher.switchToAccount(account)
             }

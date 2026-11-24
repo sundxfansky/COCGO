@@ -2,6 +2,7 @@ package com.coc.suncode.jar.code.universal.smalltools
 
 import android.os.Build
 import android.os.Environment
+import com.coc.suncode.core.data.cloud.CloudSyncManager
 import com.coc.suncode.core.util.basic.ClipboardHelper
 import com.coc.suncode.core.util.basic.ClipboardText
 import com.coc.suncode.core.util.basic.RunShell
@@ -25,9 +26,11 @@ import com.google.gson.Strictness
 private const val TOWN_HALL_ID = 1000001
 private val gameJsonParser = GsonBuilder().setStrictness(Strictness.STRICT).create()
 
-/** Refreshes the current account's local export once per day after a verified copy. */
-suspend fun exportGameJson(): Boolean {
-    if (!getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.EXPORT_GAME_JSON.key)) return true
+/** Refreshes after a switch or once per day when enabled for ordinary logins. */
+suspend fun exportGameJson(): Boolean = exportGameJson(afterSwitch = false)
+
+internal suspend fun exportGameJson(afterSwitch: Boolean): Boolean {
+    if (!afterSwitch && !getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.EXPORT_GAME_JSON.key)) return true
     val supported = try {
         ClipboardHelper.isAvailable()
     } catch (_: NoClassDefFoundError) {
@@ -39,8 +42,10 @@ suspend fun exportGameJson(): Boolean {
     }
     val version = InGamesVars.currentGameVersion
     val account = InGamesVars.currentAccountNumber
+    if (version == GameVersion.PRIVATE || account !in 1..10_000) return true
     val key = StorageKeys.withAccountNumber("${StorageKeys.GAME_JSON_EXPORT}_${version.id}_", account)
-    if (!checkMemoryFile(key, 1440)) return true
+    if (!afterSwitch && !checkMemoryFile(key, 1440)) return true
+    if (!isGameAtFront() || !enterMainBase()) return false
 
     val previous = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) ClipboardHelper.readClipboard()?.text else null
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && !enterMainScreen()) return false
@@ -59,8 +64,25 @@ suspend fun exportGameJson(): Boolean {
     val clipboard = ClipboardHelper.readClipboard()
     val export = freshGameJson(clipboard, copyStartedAt, previous)
     if (export != null) {
-        val path = "${Environment.getExternalStorageDirectory().path}/sunFiles/exports/game-${version.name.lowercase()}-$account.json"
-        if (FileHelper.writeJson(path, export.toString())) {
+        val region = version.name.lowercase()
+        val path = "${Environment.getExternalStorageDirectory().path}/sunFiles/exports/game-$region-$account.json"
+        export.addProperty("gamePackage", version.packageName)
+        val timestamp = exportTimestamp(export) ?: (copyStartedAt / 1000).also {
+            export.addProperty("timestamp", it)
+        }
+        val savedTimestamp = try {
+            FileHelper.readJson(path)?.let(::exportTimestamp)
+        } catch (_: JsonParseException) {
+            null
+        }
+        if (savedTimestamp != null && timestamp <= savedTimestamp) {
+            ShowMessage("账号$account，已有同一时间或更新的村庄数据")
+        } else if (FileHelper.writeJson(path, export.toString())) {
+            try {
+                CloudSyncManager.queueVillageExport(region, account)
+            } catch (_: NoSuchMethodError) {
+                // Older hosts can still save the export locally.
+            }
             writeMemory(key, (System.currentTimeMillis() / 60_000).toString())
             ShowMessage("游戏数据已导出到 $path")
         } else {
@@ -125,3 +147,7 @@ internal fun freshGameJson(clipboard: ClipboardText?, copyStartedAt: Long, previ
 
 private fun positiveInteger(json: JsonObject, key: String): Int? =
     json.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()?.takeIf { it > 0 }
+
+private fun exportTimestamp(json: JsonObject): Long? =
+    json.get("timestamp")?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull()
+        ?.takeIf { it in 1_420_070_400L..4_102_444_800L }
