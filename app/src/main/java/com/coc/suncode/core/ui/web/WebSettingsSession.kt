@@ -7,6 +7,8 @@ import com.coc.suncode.core.data.cloud.CloudSyncManager
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.data.village.CocVillageExports
 import com.coc.suncode.core.qq.QqAuthorizationManager
+import com.coc.suncode.core.system.hotupdate.ApkUpdate
+import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.ui.floatingwindows.BotRuntime
 import com.coc.suncode.core.ui.floatingwindows.RuntimeControls
@@ -49,6 +51,11 @@ class WebSettingsSession(
 
     suspend fun request(method: String, params: JsonObject): JsonObject = when (method) {
         "getSettingsControls" -> controls()
+        // Only the trusted local settings page can retry the system installer for a verified APK.
+        "installReadyApk" -> {
+            ApkUpdate.install(context)
+            JsonObject()
+        }
         "getRuntimeControls" -> RuntimeControls.status()
         "switchRuntimeAccount" -> {
             RuntimeControls.switchAccount(params.string("account").toIntOrNull() ?: 0)
@@ -105,6 +112,8 @@ class WebSettingsSession(
     private fun controls() = JsonObject().apply {
         addProperty("autoRun", GlobalVars.isAutoRunEnabled)
         addProperty("seconds", GlobalVars.autoRunTimer)
+        addProperty("updateRequired", HotUpdateManager.blocked)
+        addProperty("readyApk", ApkUpdate.ready)
     }
 
     suspend fun runCountdown() {

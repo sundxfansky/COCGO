@@ -1,5 +1,6 @@
 package com.coc.suncode.loadjar
 
+import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import android.content.Context
 import android.util.Base64
 import com.coc.suncode.BuildConfig
@@ -89,6 +90,8 @@ class Loadjar(private val context: Context) {
             }
         }
         publish(loader.loadClass(ENTRY).getDeclaredConstructor().newInstance() as MainCode, bundled)
+        // Report the implementation actually loaded, including a fallback after a failed upgrade.
+        HotUpdateManager.activeJar = PluginPackage.version(file.name) ?: 0L
         ShowMessage.record("插件加载成功：${file.name}，sha256=${hash.take(12)}，configLoaded=${GlobalVars.isConfigLoaded}")
         true
     } catch (error: Exception) {
@@ -125,6 +128,7 @@ class Loadjar(private val context: Context) {
         // Reflection keeps the host independent of plugin implementation classes.
         ShowMessage.record("尝试加载宿主内置插件")
         publish(context.classLoader.loadClass(ENTRY).getDeclaredConstructor().newInstance() as MainCode)
+        HotUpdateManager.activeJar = 0L
         ShowMessage.record("宿主内置插件加载成功：configLoaded=${GlobalVars.isConfigLoaded}")
         true
     } catch (error: Exception) {

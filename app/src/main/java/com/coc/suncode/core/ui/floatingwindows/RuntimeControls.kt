@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.qq.QqAuthorizationManager
+import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import com.coc.suncode.core.util.exit.AppExitHelper.restoreDefaultInputMethod
 import com.coc.suncode.interfaces.AccountSwitchState
 import com.coc.suncode.interfaces.RuntimeAccountSwitcher
@@ -33,7 +34,7 @@ internal object RuntimeControls {
 
     suspend fun status() = withContext(Dispatchers.Main.immediate) {
         val switcher = (GlobalVars.pluginUI as? RuntimeAccountSwitcher)
-            ?.takeIf { ready && !blocked && !GlobalVars.isSwitchingAccount }
+            ?.takeIf { ready && !blocked && HotUpdateManager.canRun && !GlobalVars.isSwitchingAccount }
         val accounts = if (switcher == null) AccountSwitchState() else try {
             withContext(Dispatchers.IO) { switcher.accountSwitchState() }
         } catch (error: CancellationException) {
@@ -56,6 +57,7 @@ internal object RuntimeControls {
 
     suspend fun start(context: Context) = withContext(Dispatchers.Main.immediate) {
         requireAvailable()
+        check(HotUpdateManager.canRun) { "请先在设备上完成更新" }
         enterRunMode(context, play = true)
     }
 
@@ -73,12 +75,15 @@ internal object RuntimeControls {
 
     suspend fun switchAccount(account: Int, context: Context? = null) = withContext(Dispatchers.Main.immediate) {
         requireAvailable()
+        check(HotUpdateManager.canRun) { "请先在设备上完成更新" }
         check(!GlobalVars.isSwitchingAccount) { "客户端正在切换账号，请稍后重试" }
         require(account in 1..10_000) { "账号序号无效" }
         val switcher = GlobalVars.pluginUI as? RuntimeAccountSwitcher ?: error("当前插件不支持快速切号")
         // Recheck the current neighbours before claiming the shared operation and stopping gameplay.
         val accounts = withContext(Dispatchers.IO) { switcher.accountSwitchState() }
         requireAvailable()
+        // A mandatory update can arrive while the account list is being read.
+        check(HotUpdateManager.canRun) { "请先在设备上完成更新" }
         check(GlobalVars.pluginUI === switcher && !GlobalVars.isSwitchingAccount &&
             account in listOf(accounts.previousAccount, accounts.nextAccount)) { "相邻账号已变化或存档不存在，请重试" }
         isSwitchingAccount = true

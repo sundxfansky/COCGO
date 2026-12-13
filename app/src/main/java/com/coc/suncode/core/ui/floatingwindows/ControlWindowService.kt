@@ -72,34 +72,24 @@ class ControlWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         showControlWindow()
         startBotLogic()
-        startHotUpdateListener()
         startOomProtection()
     }
 
     private fun startBotLogic() {
         serviceScope.launch {
             snapshotFlow {
-                AppStateManager.currentMode == AppMode.Run && !UIWindowService.isSettingsVisible &&
-                    !RuntimeControls.isSwitchingAccount
+                // Observe replacement even when both writes to the pause barrier are coalesced.
+                val canRun = AppStateManager.currentMode == AppMode.Run && !UIWindowService.isSettingsVisible &&
+                    !RuntimeControls.isSwitchingAccount && HotUpdateManager.canRun
+                canRun to HotUpdateManager.generation
             }
-                .collect { canRun ->
+                .collect { (canRun, _) ->
                     if (canRun) {
                         BotRuntime.start(serviceScope) { GlobalVars.pluginUI?.runBot() }
                     } else {
                         BotRuntime.stop()
                     }
                 }
-        }
-    }
-
-
-    // Launch the hot update signal listener and watchdog on background threads
-    private fun startHotUpdateListener() {
-        serviceScope.launch(Dispatchers.IO) {
-            HotUpdateManager.listenForSignal(this@ControlWindowService)
-        }
-        serviceScope.launch(Dispatchers.IO) {
-            HotUpdateManager.startWatchdog(this@ControlWindowService)
         }
     }
 

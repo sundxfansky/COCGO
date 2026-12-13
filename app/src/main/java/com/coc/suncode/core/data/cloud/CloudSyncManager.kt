@@ -1,5 +1,6 @@
 package com.coc.suncode.core.data.cloud
 
+import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.getValue
@@ -44,6 +45,7 @@ object CloudSyncManager {
 
     fun stop() {
         generation++
+        HotUpdateManager.disconnect()
         sync?.stop()
         sync = null
         CloudConfigInbox.clear()
@@ -91,6 +93,8 @@ object CloudSyncManager {
         lastCheckedAt = 0L
         message = ""
         status = if (remoteEnabled) "connecting" else "local"
+        HotUpdateManager.connect(application, endpoint, token, deviceId(application),
+            preferences.getString("device_name", defaultDeviceName()).orEmpty(), remoteEnabled)
         if (!remoteEnabled) return
         if (endpoint.isBlank() || token.isBlank()) {
             status = "error"

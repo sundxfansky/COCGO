@@ -1,5 +1,6 @@
 package com.coc.suncode.core.ui.floatingwindows
 
+import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.system.input.TouchInputException
@@ -23,7 +24,7 @@ object BotRuntime {
     @Volatile var job: Job? = null
     private val stopMutex = Mutex()
     suspend fun start(scope: CoroutineScope, run: suspend () -> Unit) = stopMutex.withLock {
-        if (job?.isActive == true) return@withLock
+        if (!HotUpdateManager.canRun || job?.isActive == true) return@withLock
         // Join cleanup from a destroyed service before a replacement can issue touches.
         job?.join()
         TouchActions.releaseAllPointers()

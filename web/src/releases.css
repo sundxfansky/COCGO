@@ -1,0 +1,31 @@
+.modal:has(.release-hub) { width: min(870px, calc(100% - 24px)); }
+.release-hub, .release-form fieldset { display: grid; gap: 16px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.modal .release-hub .actions { margin: 0; }
+.modal .release-row .actions { justify-content: flex-start; }
+.release-row, .version-chips { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.release-row > div:first-child { flex: 1 1 230px; min-width: 0; }
+.release-entry { border-top: 1px solid var(--line); padding-top: 15px; }
+.release-hub small { color: var(--muted); display: block; overflow-wrap: anywhere; }
+.release-columns { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+.release-targets { max-height: 185px; overflow: auto; margin-top: 8px; }
+.release-targets label { display: flex; align-items: center; padding: 7px; gap: 10px; overflow-wrap: anywhere; cursor: pointer; }
+.release-targets input { width: 17px; min-height: 17px; accent-color: var(--primary); flex-shrink: 0; }
+.release-targets label:has(:checked), .version-chips span { background: var(--tint); color: var(--primary); border-radius: 9px; }
+.version-chips { justify-content: flex-start; font-size: 12px; }
+.version-chips span { padding: 6px 10px; }
+.release-table { overflow: auto; }
+.release-table table { border-collapse: collapse; font-size: 13px; width: 100%; min-width: 590px; text-align: left; }
+.release-table td, .release-table th { padding: 12px 6px; border-bottom: 1px solid var(--line); }
+.release-table td:first-child { max-width: 200px; overflow-wrap: anywhere; }
+.release-hub .online { color: #167865; }
+@media (max-width: 580px) {
+  .release-columns { grid-template-columns: 1fr; }
+  .release-table table { min-width: 0; }
+  .release-table thead { display: none; }
+  .release-table tr { display: grid; grid-template-columns: 1fr 1fr; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .release-table td { padding: 4px 0; border: 0; }
+  .release-table td:first-child, .release-table td:nth-child(n+4) { grid-column: 1 / -1; max-width: none; }
+  .release-table td:nth-child(2)::before { content: 'APK '; }
+  .release-table td:nth-child(3)::before { content: 'JAR '; }
+  .release-table td:last-child { color: var(--muted); font-size: 11px; }
+}

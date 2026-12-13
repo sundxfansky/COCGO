@@ -4,6 +4,7 @@ import schema from './schema.json';
 import SettingsEditor, { acceptRuntimeSchema } from './SettingsEditor.jsx';
 import DeviceTools, { ServerDeviceTools } from './DeviceTools.jsx';
 import RemoteRuntimeControls from './RuntimeControls.jsx';
+import Releases from './Releases.jsx';
 import { Help, Icon, Modal, Toggle } from './components.jsx';
 import { canApplySnapshot, countAccounts, fetchChangedConfig, normalizeConfig, validateConfig } from './model.js';
 import { apiRequest, isLocal, nativeRequest } from './transport.js';
@@ -195,6 +196,18 @@ function App({ showTools = false }) {
   const [rename, setRename] = useState(null);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [admin, setAdmin] = useState(false);
+  const [releases, setReleases] = useState(false);
+  useEffect(() => {
+    setAdmin(false); setReleases(false); setNeedsLogin(false);
+    if (!token || LOCAL) return;
+    let active = true;
+    apiRequest(token)('/auth/me').then(me => {
+      if (active) { setAdmin(me.isAdmin); setNeedsLogin(me.needsLogin); }
+    }).catch(() => { if (active) setNeedsLogin(true); });
+    return () => { active = false; };
+  }, [token]);
   const [logoutConfirm, setLogoutConfirm] = useState(false);
   const currentToken = useRef(token);
   currentToken.current = token;
@@ -212,9 +225,14 @@ function App({ showTools = false }) {
   function openConnect() { setConnect(true); setShowToken(false); setConnectMessage(''); }
   if (!LOCAL && !token) return <Auth onLogin={login}/>;
   return <div className={`app-shell${LOCAL ? ' embedded-settings' : ''}`}>
-    <header className="app-header"><Brand compact/><div className="header-actions"><span className="header-mode"><span/>{LOCAL ? '设备设置' : '设备管理'}</span>{!LOCAL && <button type="button" className="text-button" onClick={() => setLogoutConfirm(true)}>退出登录</button>}</div></header>
+    <header className="app-header"><Brand compact/><div className="header-actions">
+      {admin && <button className="text-button" type="button" onClick={() => setReleases(true)}>版本管理</button>}
+      <span className="header-mode"><span/>{LOCAL ? '设备设置' : '设备管理'}</span>
+      {!LOCAL && <button type="button" className="text-button" onClick={() => setLogoutConfirm(true)}>退出登录</button>}
+    </div></header>
     <main className="dashboard">
     {!LOCAL && <>
+      {needsLogin && <p className="notice">请退出并重新登录，以使用版本管理和新的设备 Token。</p>}
       <div className="device-section-heading"><span className="eyebrow">你的设备</span><button type="button" className="text-button" onClick={openConnect}><span className="plus">+</span>接入设备</button></div>
       <nav className="device-tabs" role="tablist" aria-label="选择设备">{devices.map((device, index) => <div key={device.id} role="presentation" className={`device-tab ${activeDevice === device.id ? 'selected' : ''}`}><button type="button" id={`device-tab-${device.id}`} role="tab" aria-selected={activeDevice === device.id} aria-controls={`device-panel-${device.id}`} tabIndex={activeDevice === device.id ? 0 : -1} onClick={() => setActiveDevice(device.id)} onKeyDown={(event) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? devices.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + devices.length) % devices.length; setActiveDevice(devices[next].id); document.getElementById(`device-tab-${devices[next].id}`)?.focus(); } }}><span className="device-avatar"><Icon name="settings" size={17}/></span><span>{device.name}</span>{activeDevice === device.id && <span className="selected-dot"/>}</button>{activeDevice === device.id && <button type="button" className="rename-button" aria-label={`重命名${device.name}`} title="重命名设备" onClick={() => { setRename(device); setRenameValue(device.name); }}>···</button>}</div>)}</nav>
     </>}
@@ -224,7 +242,8 @@ function App({ showTools = false }) {
     {visited.map((id) => { const device = devices.find((item) => item.id === id); return device ? <DeviceWorkspace key={`${token}-${id}`} device={device} token={token} active={id === activeDevice} showTools={showTools} onDeviceState={(deviceId, update) => setDevices((list) => list.map((item) => item.id === deviceId ? { ...item, ...update } : item))}/> : null; })}
     {!LOCAL && <div className="page-footnote"><Icon name="sun" size={14}/><span>太阳 · 每台设备的设置独立保存</span></div>}
   </main>
-    {connect && <Modal title="接入你的设备" onClose={() => setConnect(false)}><p>在客户端“主页设置 → 远端同步”中填写以下信息。保存并启用后，设备会自动加入工作台。</p><div className="connect-step"><span>1</span><label>服务端地址<input readOnly value={`${location.origin}/api/v1`} onFocus={(event) => event.target.select()}/></label></div><div className="connect-step"><span>2</span><div><div className="inline-label"><label>访问 Token</label><Help>设备 Token 有效期 30 天。它独立于网页登录，退出浏览器账号不会断开设备。到期后生成新 Token 并在客户端更新。</Help></div><div className="actions">{!deviceToken ? <button type="button" disabled={tokenBusy} onClick={generateDeviceToken}>{tokenBusy ? '正在生成…' : '生成设备 Token'}</button> : <><button type="button" onClick={copyToken}><Icon name="copy" size={16}/>复制访问 Token</button><button type="button" className="text-button" onClick={() => setShowToken(!showToken)}>{showToken ? '隐藏' : '手动查看'}</button><button type="button" className="text-button" disabled={tokenBusy} onClick={generateDeviceToken}>生成新的</button></>}</div>{showToken && <textarea className="token-value" aria-label="访问 Token" readOnly value={deviceToken} onFocus={(event) => event.target.select()}/>}</div></div><div className="connect-step"><span>3</span><div><strong>设置设备名称，启用远端配置</strong><p>客户端将自动接收此设备的新配置。</p></div></div>{connectMessage && <p className="notice" role="status">{connectMessage}</p>}<div className="actions"><button type="button" className="secondary" onClick={() => setConnect(false)}>完成</button><button type="button" onClick={loadDevices}><Icon name="refresh" size={16}/>刷新设备</button></div></Modal>}
+    {admin && releases && <Releases token={token} onClose={() => setReleases(false)}/>}
+    {connect && <Modal title="接入你的设备" onClose={() => setConnect(false)}><p>在客户端“主页设置 → 远端同步”中填写以下信息。保存并启用后，设备会自动加入工作台。</p><div className="connect-step"><span>1</span><label>服务端地址<input readOnly value={`${location.origin}/api/v1`} onFocus={(event) => event.target.select()}/></label></div><div className="connect-step"><span>2</span><div><div className="inline-label"><label>访问 Token</label><Help>每台设备使用独立 Token，更新通道首次连接后绑定设备，有效期 30 天。它独立于网页登录，退出浏览器账号不会断开设备。到期后生成新 Token 并在客户端更新。</Help></div><div className="actions">{!deviceToken ? <button type="button" disabled={tokenBusy} onClick={generateDeviceToken}>{tokenBusy ? '正在生成…' : '生成设备 Token'}</button> : <><button type="button" onClick={copyToken}><Icon name="copy" size={16}/>复制访问 Token</button><button type="button" className="text-button" onClick={() => setShowToken(!showToken)}>{showToken ? '隐藏' : '手动查看'}</button><button type="button" className="text-button" disabled={tokenBusy} onClick={generateDeviceToken}>生成新的</button></>}</div>{showToken && <textarea className="token-value" aria-label="访问 Token" readOnly value={deviceToken} onFocus={(event) => event.target.select()}/>}</div></div><div className="connect-step"><span>3</span><div><strong>设置设备名称，启用远端配置</strong><p>客户端将自动接收此设备的新配置。</p></div></div>{connectMessage && <p className="notice" role="status">{connectMessage}</p>}<div className="actions"><button type="button" className="secondary" onClick={() => setConnect(false)}>完成</button><button type="button" onClick={loadDevices}><Icon name="refresh" size={16}/>刷新设备</button></div></Modal>}
     {rename && <Modal title="重命名设备" onClose={() => setRename(null)}><form onSubmit={async (event) => { event.preventDefault(); setBusy(true); try { await request(`/devices/${encodeURIComponent(rename.id)}`, { method: 'PATCH', body: JSON.stringify({ name: renameValue.trim() }) }); setDevices((list) => list.map((item) => item.id === rename.id ? { ...item, name: renameValue.trim() } : item)); setRename(null); } catch (error) { setMessage(error.message); } finally { setBusy(false); } }}><label>设备名称<input maxLength={80} required value={renameValue} onChange={(event) => setRenameValue(event.target.value)}/></label><div className="actions"><button type="button" className="secondary" onClick={() => setRename(null)}>取消</button><button disabled={busy || !renameValue.trim()}>保存名称</button></div></form></Modal>}
     {logoutConfirm && <Modal title="退出管理账号" onClose={() => setLogoutConfirm(false)}><p>未保存的草稿将丢失。已使用独立设备 Token 接入的设备会继续同步。</p><div className="actions"><button type="button" className="secondary" onClick={() => setLogoutConfirm(false)}>取消</button><button disabled={busy} onClick={logout}>退出登录</button></div></Modal>}
   </div>;
@@ -291,6 +310,10 @@ function LocalSettingsApp() {
       {showTools ? <button type="button" className="text-button" onClick={() => setShowTools(false)}><Icon name="back" size={15}/>返回设置</button>
         : <span>{controls?.autoRun ? `${controls.seconds} 秒后运行已保存配置，触摸可停止` : ''}</span>}
       <button type="button" className="icon-button" aria-label="关闭设置" disabled={busy} onClick={() => action('closeSettings')}><Icon name="close" size={20}/></button>
+    </div>}
+    {ready && (controls?.updateRequired || controls?.readyApk > 0) && <div className="notice" role="status">
+      {controls.updateRequired && <span>必需更新尚未完成，自动化已暂停。点击“暂停”离开设置后可更新核心。</span>}
+      {controls.readyApk > 0 && <button type="button" disabled={busy} onClick={() => action('installReadyApk')}>安装新版 APK · {controls.readyApk}</button>}
     </div>}
     <div className="local-window-body" ref={scroll}>
       {ready ? <App showTools={showTools}/> : <main className="local-status">

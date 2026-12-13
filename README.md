@@ -98,4 +98,4 @@ Root 后端随主应用构建，不需要构建、复制或安装 `server.apk`�
 
 见 [LICENSE](LICENSE)。
 
-签名热更新、会话迁移与内部 Root 后端说明见 [发布与迁移指南](docs/PLUGIN_RELEASE.md)。
+管理员可在 Web「版本管理」上传签名的 JAR / APK，按指定设备或灰度比例发布，并跟踪在线设备版本。使用 `python scripts/build_updates.py --help` 查看本地一键打包参数。首次接入、签名热更新、会话迁移与内部 Root 后端说明见 [发布与迁移指南](docs/PLUGIN_RELEASE.md)。

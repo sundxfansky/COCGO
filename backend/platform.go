@@ -68,6 +68,11 @@ func newServer(db *sql.DB) (*server, error) {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /api/v1/releases", s.releaseDashboard)
+	mux.HandleFunc("POST /api/v1/releases", s.uploadRelease)
+	mux.HandleFunc("PUT /api/v1/releases/{kind}/{version}", s.editRelease)
+	mux.HandleFunc("POST /api/v1/devices/{device}/updates", s.watchUpdates)
+	mux.HandleFunc("GET /api/v1/devices/{device}/updates/{kind}/{version}", s.downloadUpdate)
 	mux.HandleFunc("POST /api/v1/plugins", s.uploadPlugin)
 	mux.HandleFunc("GET /api/v1/plugins/latest", s.latestPlugin)
 	mux.HandleFunc("GET /api/v1/plugins/{version}", s.downloadPlugin)
@@ -112,6 +117,9 @@ func (s *server) routes() http.Handler {
 		}
 		if r.URL.Path == "/api/v1/plugins" && r.Method == http.MethodPost {
 			limit = 90 << 20
+		}
+		if r.URL.Path == "/api/v1/releases" && r.Method == http.MethodPost {
+			limit = 258 << 20
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") || (r.URL.Path == "/api/v1/setup" && r.Method == http.MethodPost) {
@@ -220,7 +228,8 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 401, map[string]string{"error": "请重新登录"})
 		return
 	}
-	jsonOut(w, 200, map[string]bool{"isAdmin": s.isAdmin(id)})
+	browser := strings.HasPrefix(bearer(r), "v2.browser.")
+	jsonOut(w, 200, map[string]bool{"isAdmin": s.isAdmin(id) && browser, "needsLogin": !browser})
 }
 
 func (s *server) readSettings() (platformSettings, error) {
@@ -235,7 +244,7 @@ func (s *server) readSettings() (platformSettings, error) {
 
 func (s *server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	id, ok := s.auth(r)
-	if !ok || !s.isAdmin(id) {
+	if !ok || !s.isAdmin(id) || !strings.HasPrefix(bearer(r), "v2.browser.") {
 		jsonOut(w, 403, map[string]string{"error": "仅管理员可修改部署设置"})
 		return false
 	}

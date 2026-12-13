@@ -2,12 +2,12 @@
 """Build a signed legacy-compatible package and optionally publish it to the cloud API."""
 import argparse
 import base64
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -38,13 +38,53 @@ def chacha20(data, key, nonce):
 
 
 def legacy_key(root):
-    source = (root / 'app/src/main/cpp/security/keys.cpp').read_text()
+    source = (root / 'app/src/main/cpp/security/keys.cpp').read_text(encoding='utf-8')
     def part(name):
         match = re.search(name + r'\[32\]\s*=\s*\{([^}]+)}', source)
         values = bytes(int(v,16) for v in re.findall(r'0x[0-9a-fA-F]+',match.group(1)))
         if len(values) != 32: raise ValueError('Invalid legacy key component')
         return values
     return bytes(a ^ b for a,b in zip(part('KEY_MASK'),part('OBFUSCATED_KEY')))
+
+
+def openssl():
+    exe = shutil.which('openssl')
+    if exe:
+        return exe
+    git_ssl = Path(os.getenv('ProgramFiles', 'C:/Program Files')) / 'Git/usr/bin/openssl.exe'
+    if os.name == 'nt' and git_ssl.is_file():
+        return str(git_ssl)
+    raise RuntimeError('OpenSSL is required')
+
+
+def update_pass_args():
+    # Keep encrypted PEM passphrases out of process arguments and build logs.
+    return ['-passin', 'env:SUN_UPDATE_PASS'] if os.getenv('SUN_UPDATE_PASS') else []
+
+
+def sign_artifact(path, key):
+    # Keep the private key outside the archive and the repository, even for large APKs.
+    with tempfile.TemporaryDirectory() as folder:
+        payload = Path(folder) / 'signed-payload'
+        with payload.open('wb') as target, path.open('rb') as source:
+            target.write(path.name.encode() + b'\0')
+            shutil.copyfileobj(source, target)
+        return subprocess.check_output([openssl(), 'dgst', '-sha256', *update_pass_args(), '-sign', str(key), str(payload)])
+
+
+def package_jar(source, key, output, version):
+    root = Path(__file__).resolve().parent.parent
+    data = source.read_bytes()
+    if len(data) > 64*1024*1024: raise ValueError('Plugin exceeds size limit')
+    with zipfile.ZipFile(source) as archive:
+        if 'classes.dex' not in archive.namelist(): raise ValueError('Input does not contain classes.dex')
+    if len(data) + 12 > 64 * 1024 * 1024:
+        raise ValueError('Encrypted plugin exceeds size limit')
+    artifact = output / f'encrypted_{version}.jar'
+    nonce = secrets.token_bytes(12)
+    with artifact.open('xb') as f:
+        f.write(nonce + chacha20(data, legacy_key(root), nonce))
+    return artifact, sign_artifact(artifact, key)
 
 
 def main():
@@ -54,27 +94,11 @@ def main():
     parser.add_argument('--url', help='Cloud API base URL, such as https://host/api/v1')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    root = Path(__file__).resolve().parent.parent
-    data = args.input.read_bytes()
-    if len(data) > 64*1024*1024: raise ValueError('Plugin exceeds size limit')
-    with zipfile.ZipFile(args.input) as archive:
-        if 'classes.dex' not in archive.namelist(): raise ValueError('Input does not contain classes.dex')
-    version = int(time.time()) - 1770000000
-    name = f'encrypted_{version}.jar'
     output = args.output or args.input.parent / 'releases'
     output.mkdir(parents=True, exist_ok=True)
-    artifact = output / name
-    if artifact.exists(): raise FileExistsError('A release already exists for this second; retry later')
-    nonce = secrets.token_bytes(12)
-    encrypted = nonce + chacha20(data, legacy_key(root), nonce)
-    # Bind the versioned filename as well as ciphertext to the signature.
-    with tempfile.TemporaryDirectory() as folder:
-        payload = Path(folder) / 'signed-payload'
-        signature_file = Path(folder) / 'signature'
-        payload.write_bytes(name.encode() + b'\0' + encrypted)
-        subprocess.run(['openssl','dgst','-sha256','-sign',str(args.key),'-out',str(signature_file),str(payload)],check=True)
-        signature = signature_file.read_bytes()
-    artifact.write_bytes(encrypted)
+    artifact, signature = package_jar(args.input, args.key, output, int(time.time()) - 1770000000)
+    name = artifact.name
+    encrypted = artifact.read_bytes()
     artifact.with_suffix('.jar.sig').write_bytes(signature)
     print(f'Signed artifact: {artifact}')
     if args.url:

@@ -54,6 +54,8 @@
 # 3. 基础第三方库保护
 # ==========================================================
 -keep class androidx.compose.** { *; }
+# The separately compiled settings JAR calls this facade by its original JVM name.
+-keep class androidx.activity.compose.BackHandlerKt { *; }
 -keep class androidx.navigation.** { *; }
 -keep class com.google.gson.** { *; }
 -keep class okhttp3.** { *; }

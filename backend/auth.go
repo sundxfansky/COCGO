@@ -75,11 +75,15 @@ func (s *server) token(id int) string {
 }
 
 func (s *server) tokenUntil(id int, expires int64) string {
+	return s.newSession(id, expires, "v2.browser.")
+}
+
+func (s *server) newSession(id int, expires int64, prefix string) string {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
 		return ""
 	}
-	token := "v2." + base64.RawURLEncoding.EncodeToString(bytes)
+	token := prefix + base64.RawURLEncoding.EncodeToString(bytes)
 	// Store only the token digest; a database read alone cannot impersonate a session.
 	_, err := s.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)`, tokenHash(token), id, expires)
 	if err != nil {
@@ -96,11 +100,16 @@ func (s *server) deviceToken(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusUnauthorized, map[string]string{"error": "请重新登录"})
 		return
 	}
+	// Only an interactive session can provision another independent device.
+	if !strings.HasPrefix(bearer(r), "v2.browser.") {
+		releaseError(w, 403, "请重新登录管理平台后生成设备 Token")
+		return
+	}
 	if !s.checkLimit(w, "device-token:"+strconv.Itoa(id), 20) {
 		return
 	}
 	expires := time.Now().Add(30 * 24 * time.Hour).Unix()
-	token := s.tokenUntil(id, expires)
+	token := s.newSession(id, expires, "v2.device.")
 	if token == "" {
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "创建设备连接会话失败"})
 		return

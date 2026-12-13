@@ -35,7 +35,6 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.coc.suncode.core.data.database.GlobalVars
-import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import com.coc.suncode.core.ui.web.SettingsRequestException
 import com.coc.suncode.core.ui.web.SettingsWebPanel
 import com.coc.suncode.core.ui.web.WebSettingsSession
@@ -105,7 +104,6 @@ class UIWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner, View
     private val loadStatus = mutableStateOf(DEFAULT_LOAD_STATUS)
     private var isLoadStarted = false
     private var isLoadFinished = false
-    private var hotUpdateStarted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -126,10 +124,6 @@ class UIWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner, View
     private fun startJarLoading() {
         if (!isLoadStarted) {
             isLoadStarted = true
-            if (!hotUpdateStarted) {
-                hotUpdateStarted = true
-                startHotUpdateListener()
-            }
             serviceScope.launch {
                 // Prepare assets, verification and configuration before attaching the Compose window.
                 var preparedStatus = DEFAULT_LOAD_STATUS
@@ -149,16 +143,6 @@ class UIWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner, View
                 isLoadFinished = true
                 showFloatingWindow()
             }
-        }
-    }
-
-    // Launch the hot update signal listener and watchdog on background threads
-    private fun startHotUpdateListener() {
-        serviceScope.launch(Dispatchers.IO) {
-            HotUpdateManager.listenForSignal(this@UIWindowService)
-        }
-        serviceScope.launch(Dispatchers.IO) {
-            HotUpdateManager.startWatchdog(this@UIWindowService)
         }
     }
 

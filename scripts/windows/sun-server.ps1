@@ -23,6 +23,19 @@ $Exe = Join-Path $Out "sun-cloud.exe"
 $WebOut = Join-Path $Out "web"
 if (-not $DataDir) { $DataDir = Join-Path $Root "backend\data" }
 
+# Match Compose for the public verification key only. Never source .env as a script.
+$envFile = Join-Path $Root '.env'
+if (!$env:PLUGIN_PUBLIC_KEY -and (Test-Path -LiteralPath $envFile)) {
+    foreach ($line in Get-Content -LiteralPath $envFile) {
+        if ($line -match '^\s*PLUGIN_PUBLIC_KEY\s*=\s*(\S*)\s*$') {
+            $env:PLUGIN_PUBLIC_KEY = $Matches[1].Trim('"', "'")
+        }
+    }
+}
+if ($env:PLUGIN_PUBLIC_KEY -and $env:PLUGIN_PUBLIC_KEY -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
+    throw 'Expected PLUGIN_PUBLIC_KEY to be a base64 DER public key.'
+}
+
 function Require-Tool([string]$Name, [string]$WingetId) {
     if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
         throw "$Name not found in PATH. Install it with: winget install -e --id $WingetId  (then reopen the terminal)"
@@ -35,6 +48,10 @@ function Invoke-Checked([string]$File, [string[]]$Arguments) {
 }
 
 function Build-Server {
+    $localGo = Join-Path $Root 'build\go\bin'
+    if (!(Get-Command 'go' -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $localGo 'go.exe'))) {
+        $env:Path = "$localGo;$env:Path"
+    }
     Require-Tool "go" "GoLang.Go"
     Require-Tool "npm" "OpenJS.NodeJS.LTS"
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -52,8 +69,19 @@ function Build-Server {
         Invoke-Checked "npm" @("ci", "--no-audit", "--no-fund")
         Invoke-Checked "npm" @("run", "build")
     } finally { Pop-Location }
-    if (Test-Path $WebOut) { Remove-Item -Recurse -Force $WebOut }
+    if (Test-Path -LiteralPath $WebOut) {
+        $resolved = (Resolve-Path -LiteralPath $WebOut).Path
+        $links = Get-Item -LiteralPath $WebOut, $Out, (Join-Path $Root 'build') |
+            Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
+        if ($resolved -ne (Join-Path $Root 'build\sun-server\web') -or $links) {
+            throw "Unexpected web output directory: $resolved"
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
     Copy-Item -Recurse (Join-Path $Root "web\dist") $WebOut
+
+    # Copy only the public key into the portable distribution, never other .env values.
+    Set-Content -LiteralPath (Join-Path $Out 'plugin-public-key.txt') -Value ([string]$env:PLUGIN_PUBLIC_KEY) -Encoding ASCII
 
     # A launcher so the build\sun-server folder can be copied to another Windows PC and run as is.
     $launcher = @(
@@ -65,6 +93,7 @@ function Build-Server {
         'set "HTTP_ADDR=:%PORT%"',
         'set "DB_PATH=%~dp0data\sun.db"',
         'set "WEB_DIR=%~dp0web"',
+        'if not defined PLUGIN_PUBLIC_KEY set /p "PLUGIN_PUBLIC_KEY=" < "%~dp0plugin-public-key.txt"',
         'echo Open http://127.0.0.1:%PORT%  (Ctrl+C to stop)',
         '"%~dp0sun-cloud.exe"',
         'pause'

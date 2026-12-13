@@ -35,7 +35,7 @@ export function apiRequest(token) {
   return async (path, options = {}) => {
     const response = await fetch(`/api/v1${path}`, {
       ...options,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
+      headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {

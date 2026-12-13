@@ -23,6 +23,7 @@ type server struct {
 	limiter          authLimiter
 	qqAuthorizations qqAuthorizations
 	deviceControls   deviceControls
+	updates          releaseEvents
 }
 
 type credentials struct {
@@ -112,6 +113,13 @@ func initDB(db *sql.DB) {
 	}
 	// Keep databases created by older versions compatible with the admin setting.
 	if _, err = db.Exec(`ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		log.Fatal(err)
+	}
+	// Bind newly issued device sessions to their first update channel, not to a display name.
+	if _, err = db.Exec(`ALTER TABLE sessions ADD COLUMN update_device TEXT`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		log.Fatal(err)
+	}
+	if err := initReleases(db); err != nil {
 		log.Fatal(err)
 	}
 	if err := initDevices(db); err != nil {

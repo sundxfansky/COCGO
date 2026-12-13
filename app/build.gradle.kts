@@ -34,7 +34,7 @@ android {
         return Regex("0x[0-9a-fA-F]+").findAll(body).map { it.value.substring(2).toInt(16) }.toList().also { require(it.size == 32) }
     }
     val legacyKey = keyPart("KEY_MASK").zip(keyPart("OBFUSCATED_KEY")).joinToString("") { (a,b) -> "%02x".format(a xor b) }
-    val updatePublicKey = localProperties.getProperty("HOT_UPDATE_PUBLIC_KEY") ?: System.getenv("HOT_UPDATE_PUBLIC_KEY").orEmpty()
+    val updatePublicKey = providers.gradleProperty("updatePublicKey").orNull ?: localProperties.getProperty("HOT_UPDATE_PUBLIC_KEY") ?: System.getenv("HOT_UPDATE_PUBLIC_KEY").orEmpty()
     val requestedAbis = providers.gradleProperty("abis").orNull?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
     require(requestedAbis.all { it in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") })
 
@@ -42,8 +42,8 @@ android {
         applicationId = "com.coc.suncode"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = providers.gradleProperty("hostVersionCode").orElse("1").get().toInt().also { require(it in 1..2100000000) }
+        versionName = providers.gradleProperty("hostVersionName").orElse("1.0").get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BASE_URL", quoted(baseUrl))
@@ -380,11 +380,13 @@ tasks.register<Exec>("rustBuild") {
         ?: System.getenv("ANDROID_HOME")
         ?: "$home/Library/Android/sdk"
 
-    val ndkHome = System.getenv("ANDROID_NDK_HOME")
+    // Prefer an installed SDK, but also support the project-local NDK when the environment is stale.
+    val ndkHome = System.getenv("ANDROID_NDK_HOME")?.takeIf { File(it, "source.properties").isFile }
         ?: file("$sdkRoot/ndk").listFiles()
             ?.filter { it.isDirectory }
             ?.maxByOrNull { it.name }
             ?.absolutePath
+        ?: rootProject.file("build/android-ndk-r28c").takeIf { File(it, "source.properties").isFile }?.absolutePath
         ?: throw GradleException("No Android NDK found under $sdkRoot/ndk. Install one via the SDK Manager.")
 
     // rustup is a Homebrew keg-only formula, so its cargo/rustc shims are never
@@ -402,7 +404,7 @@ tasks.register<Exec>("rustBuild") {
             file(cargoExecutable).parentFile?.absolutePath,
             "$home/.cargo/bin",
             System.getenv("PATH")
-        ).joinToString(":")
+        ).joinToString(File.pathSeparator)
     )
 
     val abis = providers.gradleProperty("abis").orNull?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")

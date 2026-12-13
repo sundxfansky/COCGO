@@ -19,7 +19,67 @@ openssl pkey -in /private/location/plugin-signing.pem -pubout -outform DER | ope
 
 私钥仅由发布人员保管。仓库不会自动生成生产信任根，缺少公钥时远程更新会明确拒绝执行。旧的未签名下载接口已经不再使用；客户端及云端须一起升级。旧密文格式可解密，但发布前仍须用新工具签名，插件也须按当前 MainCode 接口重新编译。
 
-## 构建与发布
+## Web 版本管理与本地一键打包
+
+第一次升级必须先把新版宿主 APK 安装到设备，旧宿主不能单靠 JAR 获得版本上报、强制更新或 APK 安装能力。先备份 SQLite，再更新 Go 后端、Web 页面和 nginx 配置。升级会自动迁移旧核心包，原发布和下载地址保留。**管理员需退出再登录，给每台设备重新生成独立的设备 Token**；旧会话不区分浏览器和设备，不能用于新版管理或更新接口。不要把管理员会话提供给设备。
+
+### 本地打包（Windows 示例）
+
+需要 Python 3、OpenSSL（支持 Git for Windows 自带版本）、Android 项目工具链和已执行 `npm ci` 的 `web/`。APK 需要 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`、Build Tools 36.0.0 和 NDK。首次使用先按上节准备 RSA 更新私钥。脚本从私钥导出公钥并在这次构建中嵌入宿主；把它输出的 `PLUGIN_PUBLIC_KEY=...` 这一行放到服务端环境后重建后端容器。正常通过 Android Studio 构建时仍应配置同一 `HOT_UPDATE_PUBLIC_KEY`。
+
+```powershell
+# 构建公共核心及内置功能包，自动生成递增时间版本；也可传 --jar-version 123456789。
+python scripts/build_updates.py jar --key D:\private\updates.pem
+
+# 正式版 APK：versionCode 必须高于当前设备及已发布版本，使用原 APK 的 Android 签名证书。
+python scripts/build_updates.py apk --key D:\private\updates.pem --apk-version 2 --keystore D:\private\sun.jks --alias sun
+
+# 一次输出两份独立 ZIP；仅用于同一调试签名的测试设备。
+python scripts/build_updates.py all --key D:\private\updates.pem --apk-version 2 --debug
+```
+
+`all` 也可替换正式版命令中的 `apk`。Android 签名密码由 apksigner 交互读取，或使用 `SUN_STORE_PASS` 和 `SUN_KEY_PASS` 环境变量。Android 安装证书与 RSA 更新签名是两套不同的凭据。不要将私钥、密钥库或密码放入仓库、上传到后台。默认产物目录 `app/build/updates/`（可用 `--output` 修改），同名文件不覆盖。每份 ZIP 只包含更新文件和对应二进制签名；Web 上传整个 ZIP，不要重新压缩。首次安装可提取 `sun_<versionCode>.apk`，不要安装 Gradle 的 unsigned 中间产物。
+
+### Windows 本机正式签名与离线备份
+
+若本机已在 `%LOCALAPPDATA%\COCGO\signing` 配置了加密的 `updates.pem`、`android.p12`（别名 `cocgo`）和对应的 `update.dpapi`、`android.dpapi`，可以直接使用下列脚本。它们不会自动创建或更换密钥。加密 PEM 的通用 Python 打包入口支持 `SUN_UPDATE_PASS`；Windows 脚本自动使用当前用户的 DPAPI 保护数据，密码不传给 Gradle。
+
+```powershell
+.\scripts\windows\build-release.ps1 -Kind jar
+.\scripts\windows\build-release.ps1 -Kind all -ApkVersion 3
+```
+
+**只复制 `.dpapi` 文件不能保证重装系统后恢复。** 首次使用后，在当前 Windows 账号下运行下面的命令，使用仓库外、尚不存在的离线目录。交互输入两次独立的备份密码（至少 16 个可打印 ASCII 字符，不含空格），将密码与备份分开保管。
+
+```powershell
+.\scripts\windows\backup-signing.ps1 -Destination E:\COCGO-signing-backup
+```
+
+导出物为使用备份密码重新加密的 `updates.pem`、`android.p12`。恢复时用上面的 `python scripts/build_updates.py all` 命令指定这两份文件和 `--alias cocgo`，在本机交互输入备份密码。先比对更新公钥和 APK 证书指纹，再发布。不要把签名材料放在服务器或 Git 仓库里。
+
+### 发布操作
+
+1. 在设备端启用远端同步，填写 HTTPS 地址和该设备独立的 Token。仅允许本机回环 HTTP 调试。设备 Token 首次访问更新通道会绑定账号内的设备标识。未接入远端的本地设备不接收发布策略。
+2. 管理员登录网页 → **版本管理 → 上传更新包**。选择 `encrypted_<版本>.jar.zip` 或 `sun_<versionCode>.apk.zip`。两类版本独立递增。JAR 最大 64 MiB，APK 最大 256 MiB。前置代理也要放行 258 MiB 的请求体，读取超时需大于 25 秒。
+3. 默认按指定设备发布。需要精确选择时使用 100%；百分比灰度使用账号编号和设备标识的稳定哈希，扩大比例不会替换原设备，小样本不保证精确台数。全量范围包含其他账号及未来接入的设备。确认后可在“调整策略”扩大、暂停或取消强制，无需重复上传。
+4. 每种类型选中命中的最高版本，较新版本没有命中时可继续使用符合条件的较旧版本。暂停只停止分发，不自动降级。旧客户端只能看到未暂停且全量 100% 的 JAR。为避免清理掉其他批次仍在使用的基线，当前保留发布历史，请关注数据库磁盘空间。
+5. 普通更新跟随自动更新设置：关、启动检查、自动。强制策略以命中设备上仍生效的最高强制版本为最低要求，优先于自动更新开关。旧版自动化暂停，安装成功或管理员解除要求后才可恢复。JAR 在设置关闭且未切号时加载。APK 自动下载并校验更新签名、应用包名、版本和 Android 签名，交由系统安装器确认；无法弹出时在客户端设置顶部点击安装，授权后可重试。取消安装不会解除强制要求。
+6. **在线设备** 按最近 90 秒内的更新心跳计数，展示实际 APK 版本号、活动 JAR（0 表示内置）、状态和最后上报时间。网页每 15 秒刷新。安卓端使用最长 25 秒的 HTTP 长轮询，后端在发布事务提交时立即唤醒等待请求；断线会重连，后台进程被系统终止的设备重启后补查。无需新增设备端监听端口。
+
+### 接口（前缀 `/api/v1`）
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /releases` | 管理员查看历史、上报和公钥配置状态 |
+| `POST /releases` | 管理员 multipart 上传 `bundle` 和 JSON 字符串 `policy` |
+| `PUT /releases/{kind}/{version}` | 管理员更新 `policy`，不可修改二进制内容 |
+| `POST /devices/{id}/updates` | 上报 `{apk,jar,status,cursor}`，首次 cursor 为空，后续携带响应的 cursor 等待推送 |
+| `GET /devices/{id}/updates/{kind}/{version}` | 重新验证设备和当前发布范围后分块下载 |
+
+`kind` 为 `jar` 或 `apk`。策略示例：`{"scope":"devices","targets":[{"owner":1,"device":"phone-01"}],"percent":100,"force":false,"paused":false}`。全量发布使用 `scope: "all"` 且 `targets: []`。
+
+
+## 兼容旧版 Gradle 全量发布
 
 ```sh
 ./gradlew :app:buildJar

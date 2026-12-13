@@ -43,3 +43,12 @@ backend/data/
 .env
 
 tools/ImageMatchTool/build
+
+# Local release tooling and signing material
+__pycache__/
+*.pem
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.dpapi

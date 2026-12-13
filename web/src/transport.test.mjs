@@ -18,3 +18,20 @@ test('native bridge correlates parallel replies and preserves conflict status wi
   window.SunSettings.onmessage({ data: JSON.stringify({ id: sent[2].id, error: { message: '版本已更新', status: 409 } }) });
   await assert.rejects(save, (error) => error.status === 409 && error.message === '版本已更新');
 });
+
+test('release upload lets the browser supply the multipart boundary', async () => {
+  const { apiRequest } = await import('./transport.js');
+  const previous = globalThis.fetch;
+  try {
+    const body = new FormData();
+    body.append('policy', '{}');
+    globalThis.fetch = async (path, options) => {
+      assert.equal(path, '/api/v1/releases');
+      assert.equal(options.headers.Authorization, 'Bearer test');
+      assert.equal(options.headers['Content-Type'], undefined);
+      assert.equal(options.body, body);
+      return new Response('{}', { status: 201 });
+    };
+    await apiRequest('test')('/releases', { method: 'POST', body });
+  } finally { globalThis.fetch = previous; }
+});
