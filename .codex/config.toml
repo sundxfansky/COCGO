@@ -1,0 +1,5 @@
+# Run from the project root after npm ci --prefix tools/mcp.
+[mcp_servers.cocgo]
+command = "node"
+args = ["tools/mcp/server.mjs"]
+env_vars = ["COCGO_ADB", "ANDROID_HOME", "ANDROID_SDK_ROOT", "COCGO_SERIAL", "ANDROID_SERIAL", "COCGO_API_URL", "COCGO_TOKEN", "COCGO_ALLOW_CONTROL"]

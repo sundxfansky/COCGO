@@ -62,6 +62,8 @@ Root 后端通过私有管道绑定宿主生命周期，退出和管道关闭时
 
 ## 4. 日志与验证
 
+使用 Codex 或其他 MCP 客户端调试时，参见 [MCP 调试指南](MCP_DEBUG.md)。可通过 ADB 查看运行状态、读取日志、截取当前画面或等待指定区域变化。
+
 ```sh
 ./gradlew -Pdevice=127.0.0.1:5555 debugLogs
 adb -s 127.0.0.1:5555 logcat -v time | rg 'sun_debug|sun_rust|Root|coc.suncode'

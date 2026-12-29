@@ -30,7 +30,8 @@ rust_logic/src/security/keys.rs
 app/encrypt_jar.py
 app/upload_jar.py
 
-# Web frontend build artifacts
+# Node dependencies and web frontend build artifacts
+/tools/mcp/node_modules/
 web/node_modules/
 web/dist/
 
