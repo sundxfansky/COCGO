@@ -1,7 +1,5 @@
 package com.coc.suncode.jar.code.universal.buildings
 
-import com.coc.suncode.jar.code.universal.GameVersion
-import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
@@ -19,11 +17,11 @@ import com.coc.suncode.jar.code.universal.recognizer.TextRecognizer
  * @param excludeNewBuildings If true, new buildings (新-prefixed) are excluded from the result.
  * @return A list of [DetectedBuilding] objects.
  */
-private suspend fun hasGlobalBuildingList(): Boolean =
-    InGamesVars.currentGameVersion == GameVersion.GLOBAL && findMultiColors(MyColors.NewUpgradeList) != null
+private suspend fun hasSideBuildingList(): Boolean =
+    findMultiColors(MyColors.NewUpgradeList) != null
 
 suspend fun detectBuildingList(excludeNewBuildings: Boolean = false): BuildingDetectionResult =
-    detectBuildingList(excludeNewBuildings, hasGlobalBuildingList())
+    detectBuildingList(excludeNewBuildings, hasSideBuildingList())
 
 private suspend fun detectBuildingList(excludeNewBuildings: Boolean, hasSidePanel: Boolean): BuildingDetectionResult {
     val (startX, startY, endX, endY) = if (hasSidePanel) listOf(992, 46, 1140, 640) else listOf(400, 100, 900, 560)
@@ -114,7 +112,7 @@ suspend fun iterateBuilderBaseBuildingUpgradeList(
     excludeNewBuildings: Boolean = false,
     onDetect: suspend (BuildingDetectionResult) -> Boolean
 ) {
-    val hasSidePanel = hasGlobalBuildingList()
+    val hasSidePanel = hasSideBuildingList()
     val swipeX = if (hasSidePanel) 1070 else 666
     var previousBuildingNames: List<String>? = null
     loop@ for (i in 1..12) {

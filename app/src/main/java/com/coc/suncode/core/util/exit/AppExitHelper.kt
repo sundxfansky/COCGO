@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.coc.suncode.core.data.database.GlobalVars
+import com.coc.suncode.core.system.display.GameDisplay
 import com.coc.suncode.core.system.daemon.DaemonService
 import com.coc.suncode.core.ui.floatingwindows.ControlWindowService
 import com.coc.suncode.core.ui.floatingwindows.MessageBoxService
@@ -13,11 +14,18 @@ import com.coc.suncode.core.system.input.RootTouchClient
 import com.coc.suncode.core.util.basic.ShowMessage
 import com.topjohnwu.superuser.Shell
 import kotlin.system.exitProcess
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 object AppExitHelper {
 
     fun exitApplication(context: Context) {
         RootTouchClient.close()
+        // The shared Root pipe must remain available until the display is restored.
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(3000) { GameDisplay.restore(context, force = true) }
+        }
         GlobalVars.serverActions?.close()
         GlobalVars.serverActions = null
         restoreDefaultInputMethod()

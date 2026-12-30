@@ -9,13 +9,30 @@ import com.coc.suncode.core.util.basic.ShowMessage
 import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
 import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.jar.code.colorschema.MyColors
+import com.coc.suncode.jar.code.colorschema.VillageControls
 import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
+import com.coc.suncode.jar.code.universal.recognizer.TextRecognizer
 import com.coc.suncode.jar.ui.schema.Schema
 import kotlinx.coroutines.delay
 
 
 suspend fun checkReconnections(): Boolean {
+    // Invalidate pending gestures on the old page while the game reconnects.
+    var retried = false
+    return checkReconnections { retried = true } && !retried
+}
+
+// Recheck foreground after OCR. Never apply a game-coordinate touch to a different app.
+internal suspend fun retryConnection(
+    label: String, inGame: suspend () -> Boolean, tap: suspend (Int, Int) -> Unit
+): Boolean {
+    if (label.trim() != "重试" || !inGame()) return false
+    tap(336, 458)
+    return true
+}
+
+internal suspend fun checkReconnections(onRetry: () -> Unit): Boolean {
     // 1. Capture the screen and cast safely
 
     checkPrivacy()
@@ -25,6 +42,16 @@ suspend fun checkReconnections(): Boolean {
         MyColors.Reconnection, MyColors.ReconnectionOnCloudPhone, MyColors.RatingOnCloudPhone
     )
     val screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return true
+    // Network interruptions are distinct from another device taking over the account.
+    if (findMultiColors(VillageControls.darkDialog, byteBuffer = screenBuffer) != null &&
+        retryConnection(TextRecognizer.recognizeSingleLine(300, 438, 376, 476), ::isGameAtFront) { x, y ->
+            ShowMessage("连接中断，正在重试")
+            TouchActions.tap(x, y, delayTime = 1200)
+        }
+    ) {
+        onRetry()
+        return true
+    }
     // Inspect every variant; an unmatched pattern must not hide subsequent cloud-phone dialogs.
     for (schema in homeSchemas) {
         if (findMultiColors(byteBuffer = screenBuffer, schema = schema) != null) {
@@ -74,6 +101,7 @@ suspend fun checkReconnections(): Boolean {
 private fun countWhitePixels(
     screenBuffer: ScreenCaptureManager.CaptureResult, x1: Int, y1: Int, x2: Int, y2: Int
 ): Int {
+    if (x1 < 0 || y1 < 0 || x2 > screenBuffer.width || y2 > screenBuffer.height) return 0
     val buf = screenBuffer.buffer
     val pixelStride = screenBuffer.pixelStride
     val rowStride = screenBuffer.rowStride

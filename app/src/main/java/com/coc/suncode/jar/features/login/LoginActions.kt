@@ -1,27 +1,19 @@
 package com.coc.suncode.jar.features.login
 
-import android.annotation.SuppressLint
-import android.os.Environment
-import com.coc.suncode.core.util.fileactions.SavePath
-import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.util.basic.ShowMessage
 import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.InGamesVars
-import com.coc.suncode.jar.ui.schema.Schema
 import com.coc.suncode.jar.ui.schema.Schema.ACCOUNT_SETTINGS
 import com.coc.suncode.jar.ui.schema.ConfigManager
-import com.coc.suncode.core.util.basic.ServerShell
 import com.coc.suncode.core.qq.QqAuthorizationManager
 
 import com.coc.suncode.jar.code.universal.smalltools.getConfigOrStop
 import com.coc.suncode.jar.code.universal.smalltools.getGameFilePath
-import com.coc.suncode.jar.code.universal.smalltools.killGame
 import com.coc.suncode.jar.code.universal.smalltools.writeGameFilesCore
 
 /**
- * Writes the game save files for the current account (as tracked by [InGamesVars]) back
- * to the game's data directory, then sets permissions to 777.
+ * Prepares the selected login method without stopping the game for a missing archive.
  */
 suspend fun writeGameFiles(): Boolean {
     val startMethod = getConfigOrStop("${ACCOUNT_SETTINGS.START_METHOD.key}${InGamesVars.currentAccountNumber}").toIntOrNull() ?: logAndRestart("${ACCOUNT_SETTINGS.START_METHOD.displayName} 必须是数字，请检查配置")
@@ -41,8 +33,12 @@ suspend fun writeGameFiles(): Boolean {
         }
         return QqAuthorizationManager.loginAccount(context, slot)
     }
-    if (startMethod != 0) return true
-    killGame()
+    if (startMethod == 1) return true
+    if (startMethod != 0) {
+        ShowMessage("登录方式无效，请检查账号配置")
+        return false
+    }
+    // The restore helper validates every archive directory before stopping the game.
     val savePathName = getGameFilePath()
     val version = InGamesVars.currentGameVersion
 

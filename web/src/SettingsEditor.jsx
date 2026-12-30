@@ -23,7 +23,7 @@ export function acceptRuntimeSchema(runtime) {
 }
 const INTERNAL_GLOBALS = new Set(['config_count', 'account_profiles_version', 'account_count', 'email', 'password', 'sync_source_account', 'sync_target_start', 'sync_target_end', 'sync_include_builder_base']);
 const DEVICE_TOOL_KEYS = new Set(['qq_account_slot', 'extract_version', 'extract_cn', 'extract_global']);
-const GENERAL_KEYS = new Set(['delay_multiplier', 'enter_game_timer', 'record_progress', 'device_remark', 'runtime_screenshot', 'debug_mode']);
+const GENERAL_KEYS = new Set(['auto_adjust_display', 'delay_multiplier', 'enter_game_timer', 'record_progress', 'device_remark', 'runtime_screenshot', 'debug_mode']);
 const START_KEYS = new Set(['auto_start', 'auto_update', 'after_kick_option', 'after_kick_cooldown_minutes']);
 const BATCH_KEYS = new Set(['batch_create_account', 'create_start_id', 'create_end_id', 'create_prefix', 'add_suffix_setting', 'create_gem_build', 'gem_count']);
 const moduleTitles = {

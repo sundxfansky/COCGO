@@ -55,7 +55,7 @@ object ScreenCaptureManager {
     private var resourceGeneration = 0L
 
     // Skip MediaProjection and go straight to shell screencap after first failure
-    private var useShellFallback = false
+    @Volatile private var useShellFallback = false
 
     // --- New: Dedicated background thread for handling screenshots ---
     private var handlerThread: HandlerThread? = null
@@ -64,10 +64,8 @@ object ScreenCaptureManager {
     private var screenWidth = 0
     private var screenHeight = 0
     private var screenDensity = 0
+    private var displayDensity = 0
     private var appContext: Context? = null
-
-    private var cachedResultCode: Int? = null
-    private var cachedIntentData: Intent? = null
 
     private val captureMutex = Mutex()
 
@@ -126,36 +124,13 @@ object ScreenCaptureManager {
         }
     }
 
-    private fun ensureProjection(): MediaProjection? = synchronized(resourceLock) {
-        if (mediaProjection == null) {
-            val code = cachedResultCode
-            val data = cachedIntentData
-            if (code != null && data != null) {
-                ensureHandlerThread()
-                // getMediaProjection() requires a running foreground service with
-                // FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION on Android 14+.
-                LogHelper.showDebugInfo("ensureProjection: re-creating MediaProjection (API=${Build.VERSION.SDK_INT})")
-                try {
-                    mediaProjection = mediaProjectionManager?.getMediaProjection(code, data)
-                        ?.let(::registerProjection)
-                } catch (e: SecurityException) {
-                    LogHelper.showDebugInfo("ensureProjection: getMediaProjection() failed — " +
-                            "foreground service with MEDIA_PROJECTION type may not be running: ${e.message}")
-                }
-            }
-        }
-        mediaProjection
-    }
-
     /**
      * Request permission or attempt to take screenshot directly.
      */
     suspend fun requestPermission(launcher: ActivityResultLauncher<Intent>) {
-        if (cachedResultCode != null && cachedIntentData != null) {
-            // If permission is already cached, try to take a screenshot directly
-            if (withContext(Dispatchers.IO) { takeScreenshot() }) return
-            reset()
-        }
+        // A projection grant is single-use. Reuse its live display, never its Intent.
+        if (synchronized(resourceLock) { mediaProjection != null } &&
+            withContext(Dispatchers.IO) { takeScreenshot() }) return
 
         // Do not launch a consent dialog if the Root grant failed.
         val context = appContext ?: return
@@ -177,121 +152,67 @@ object ScreenCaptureManager {
         }
     }
 
-    /**
-     * Complete reset - Clear all content including cached credentials.
-     * Use this when you want to force a new permission request dialog.
-     */
-    private fun reset() = synchronized(resourceLock) {
-        try {
-            // Stop the current projection session
-            mediaProjection?.stop()
-        } catch (e: Exception) {
-            LogHelper.showDebugInfo("reset: Error stopping mediaProjection: ${e.message}")
-        }
-
-        // Clean up resources like VirtualDisplay and ImageReader
-        cleanupDisplayResources()
-        mediaProjection = null
-
-        // Clear cached permission credentials
-        cachedResultCode = null
-        cachedIntentData = null
-    }
-
-    private fun ensureVirtualDisplay(projection: MediaProjection) = synchronized(resourceLock) {
-        if (virtualDisplay == null) {
-            // If ImageReader is needed, ensure it's ready
-            if (imageReader == null) prepareImageReader()
+    private fun ensureVirtualDisplay(projection: MediaProjection, refresh: Boolean = false): Boolean =
+        synchronized(resourceLock) {
+            if (mediaProjection !== projection) return false
+            val display = virtualDisplay
+            val reader = imageReader
+            if (!refresh && display != null && reader?.width == screenWidth &&
+                reader.height == screenHeight && displayDensity == screenDensity
+            ) return true
 
             try {
-                virtualDisplay = projection.createVirtualDisplay(
-                    "ScreenCapture",
-                    screenWidth,
-                    screenHeight,
-                    screenDensity,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    imageReader?.surface,
-                    null,
-                    backgroundHandler
-                )
-            } catch (e: Exception) {
-                LogHelper.showDebugInfo("ensureVirtualDisplay: Error creating VirtualDisplay: ${e.message}")
-                cleanupDisplayResources()
-            }
-        } else {
-            // If VirtualDisplay already exists, check if size has changed
-            // Note: resize is not supported in all versions, simple handling here: if size changed, destroy and recreate
-            // But usually updateMetrics has been called in capture(), so we can assume metrics are new
-            // Simple check if imageReader matches
-            if (imageReader?.width != screenWidth || imageReader?.height != screenHeight) {
-                LogHelper.showDebugInfo("ensureVirtualDisplay: Size changed, recreating resources")
-                cleanupDisplayResources()
-                prepareImageReader()
-                try {
-                    virtualDisplay = projection.createVirtualDisplay(
-                        "ScreenCapture",
-                        screenWidth,
-                        screenHeight,
-                        screenDensity,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                        imageReader?.surface,
-                        null,
-                        backgroundHandler
-                    )
-                } catch (e: Exception) {
-                    LogHelper.showDebugInfo("ensureVirtualDisplay: Error recreating VirtualDisplay: ${e.message}")
-                    // Clean up dangling imageReader to prevent Surface/native buffer leak
-                    cleanupDisplayResources()
+                // Android 14+ permits one createVirtualDisplay call per session. Replace only the
+                // consumer on rotation or timeout, invalidating callbacks from the previous surface.
+                display?.surface = null
+                releaseReader()
+                val replacement = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
+                imageReader = replacement
+                if (display == null) {
+                    virtualDisplay = checkNotNull(projection.createVirtualDisplay(
+                        "ScreenCapture", screenWidth, screenHeight, screenDensity,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, replacement.surface,
+                        null, backgroundHandler
+                    ))
+                } else {
+                    display.resize(screenWidth, screenHeight, screenDensity)
+                    display.surface = replacement.surface
+                    ShowMessage.record("屏幕捕获已调整为 ${screenWidth}×${screenHeight}，密度 $screenDensity")
                 }
+                displayDensity = screenDensity
+                true
+            } catch (error: Exception) {
+                mediaProjection = null
+                cleanupDisplayResources()
+                runCatching { projection.stop() }
+                ShowMessage.record("屏幕捕获初始化失败：${error.message}", throwable = error)
+                false
             }
         }
-    }
 
-    /**
-     * Synchronous style screenshot method (non-coroutine version).
-     * Update: Use backgroundHandler instead of mainHandler.
-     */
     fun takeScreenshot(): Boolean {
         updateMetrics()
-        val projection = ensureProjection() ?: run {
-            LogHelper.showDebugInfo("takeScreenshot: Failed to ensure projection")
-            return false
-        }
-        ensureHandlerThread() // 确保后台线程已启动
-
-        return try {
-            ensureVirtualDisplay(projection)
-            virtualDisplay != null
-        } catch (e: Exception) {
-            LogHelper.showDebugInfo("takeScreenshot: Error during capture setup: ${e.message}")
-            cleanupDisplayResources()
-            false
-        }
-    }
-
-    private fun prepareImageReader() = synchronized(resourceLock) {
-        if (imageReader == null || imageReader?.width != screenWidth || imageReader?.height != screenHeight) {
-            imageReader?.setOnImageAvailableListener(null, null)
-            runCatching { imageReader?.close() }
-            // Use RGBA_8888 format, maxImages set to 2 is sufficient
-            imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
-        }
+        ensureHandlerThread()
+        val projection = synchronized(resourceLock) { mediaProjection } ?: return false
+        return ensureVirtualDisplay(projection)
     }
 
     fun onPermissionGranted(resultCode: Int, data: Intent) {
         if (resultCode == Activity.RESULT_OK) {
-            cachedResultCode = resultCode
-            cachedIntentData = data
-            // Re-enable MediaProjection path since new permission was granted
-            useShellFallback = false
             ensureHandlerThread()
             synchronized(resourceLock) {
                 val previous = mediaProjection
                 mediaProjection = null
                 runCatching { previous?.stop() }
                 cleanupDisplayResources()
-                mediaProjection = mediaProjectionManager?.getMediaProjection(resultCode, data)
-                    ?.let(::registerProjection)
+                mediaProjection = try {
+                    mediaProjectionManager?.getMediaProjection(resultCode, data)?.let(::registerProjection)
+                } catch (error: SecurityException) {
+                    ShowMessage.record("屏幕捕获授权失效：${error.message}", throwable = error)
+                    null
+                }
+                useShellFallback = mediaProjection == null
+                if (useShellFallback) return
             }
             LogHelper.showDebugInfo("capture: screen permission granted (API=${Build.VERSION.SDK_INT})")
         } else {
@@ -300,14 +221,17 @@ object ScreenCaptureManager {
     }
 
     private fun cleanupDisplayResources() = synchronized(resourceLock) {
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        releaseReader()
+    }
+
+    private fun releaseReader() {
         // Invalidate callbacks before releasing native buffers. The callback and this method
         // share resourceLock, so an already-running callback finishes before close() executes.
         resourceGeneration++
         val reader = imageReader
-        val display = virtualDisplay
         runCatching { reader?.setOnImageAvailableListener(null, null) }
-        runCatching { display?.release() }
-        virtualDisplay = null
         runCatching { reader?.close() }
         imageReader = null
 
@@ -316,15 +240,13 @@ object ScreenCaptureManager {
         cachedCaptureResult = null
         lastFrameTimestamp = 0
 
-        // Do NOT set mediaProjection to null here, so we can reuse it
     }
 
     fun releaseAll() = synchronized(resourceLock) {
         runCatching { mediaProjection?.stop() }
         cleanupDisplayResources()
         mediaProjection = null
-        cachedResultCode = null
-        cachedIntentData = null
+        useShellFallback = false
         // Stop background thread
         handlerThread?.quitSafely()
         handlerThread = null
@@ -369,19 +291,14 @@ object ScreenCaptureManager {
             ensureHandlerThread()
 
             // Internal function: Attempt a complete screenshot process (reuse or create new)
-            suspend fun attemptCapture(): Any? {
+            suspend fun attemptCapture(refresh: Boolean = false): Any? {
                 return suspendCancellableCoroutine { cont ->
                     updateMetrics()
-                    val projection = ensureProjection()
-
-                    if (projection == null) {
-                        LogHelper.showDebugInfo("capture: Projection is null")
-                        if (cont.isActive) cont.resume(null)
-                        return@suspendCancellableCoroutine
-                    }
-                    ensureVirtualDisplay(projection)
                     val readerAndGeneration = synchronized(resourceLock) {
-                        imageReader?.let { it to resourceGeneration }
+                        val projection = mediaProjection
+                        if (projection != null && ensureVirtualDisplay(projection, refresh)) {
+                            imageReader?.let { it to resourceGeneration }
+                        } else null
                     }
                     if (readerAndGeneration == null) {
                         if (cont.isActive) cont.resume(null)
@@ -433,6 +350,7 @@ object ScreenCaptureManager {
                                         }
                                     }
                                     // Keep a private cache; callers own independent bitmap copies.
+                                    cachedCaptureResult = null
                                     cachedBitmap = finalBitmap
                                     pendingBitmap = null
                                     lastFrameTimestamp = SystemClock.elapsedRealtime()
@@ -456,6 +374,7 @@ object ScreenCaptureManager {
                                         rowStride = rowStride
                                     )
 
+                                    cachedBitmap = null
                                     cachedCaptureResult = result
                                     lastFrameTimestamp = SystemClock.elapsedRealtime()
 
@@ -533,28 +452,15 @@ object ScreenCaptureManager {
             if (result != null) {
                 result
             } else {
-                // 2. Timeout: Check if we can reuse cached frame
-                val now = SystemClock.elapsedRealtime()
-                val cacheAge = if (lastFrameTimestamp > 0) now - lastFrameTimestamp else Long.MAX_VALUE
-                val isCacheValid = cacheAge in 0 until CACHE_MAX_AGE_MILLIS
-
-                if (isCacheValid) {
-                    if (asBitmap && cachedBitmap != null) {
-                        cachedBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-                    } else if (!asBitmap && cachedCaptureResult != null) {
-                        cachedCaptureResult
-                    } else {
-                        null
-                    }
-                } else {
-                    // 3. Cache expired or not available -> Force reset
-                    LogHelper.showDebugInfo("capture: No fresh frame (age=${if (cacheAge == Long.MAX_VALUE) "none" else "${cacheAge}ms"}), recreating resources")
-                    cleanupDisplayResources()
-
-                    // 4. Retry after reset (longer timeout to allow setup)
-                    withTimeoutOrNull(RETRY_FRAME_TIMEOUT_MILLIS) {
-                        attemptCapture()
-                    }
+                // Both formats share a timestamp, so only serve the format of the latest frame.
+                val cached = synchronized(resourceLock) {
+                    val age = SystemClock.elapsedRealtime() - lastFrameTimestamp
+                    if (age !in 0 until CACHE_MAX_AGE_MILLIS) null
+                    else if (asBitmap) cachedBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                    else cachedCaptureResult
+                }
+                cached ?: withTimeoutOrNull(RETRY_FRAME_TIMEOUT_MILLIS) {
+                    attemptCapture(refresh = true)
                 }
             }
         } catch (e: CancellationException) {
@@ -569,9 +475,9 @@ object ScreenCaptureManager {
             return projectionResult
         }
 
-        // Fallback to shell screencap when MediaProjection fails or returns null
-        useShellFallback = true
-        LogHelper.showDebugInfo("capture: Falling back to shell screencap -p (will skip MediaProjection next time)")
+        // A slow first frame during rotation does not revoke a healthy capture session.
+        synchronized(resourceLock) { useShellFallback = mediaProjection == null }
+        ShowMessage.record("本次未取得录屏帧，改用 Root 截图")
         return captureViaShell(asBitmap)
     }
 

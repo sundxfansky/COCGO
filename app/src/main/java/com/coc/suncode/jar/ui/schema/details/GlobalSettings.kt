@@ -12,6 +12,7 @@ object GlobalSettings {
 
     val EMAIL = SettingDef("email", "邮箱", "free@sun", "GLOBAL_SETTINGS")
     val PASSWORD = SettingDef("password", "密码", "free_for_testing", "GLOBAL_SETTINGS")
+    val AUTO_ADJUST_DISPLAY = SettingDef("auto_adjust_display", "运行时自动调整到 1280×720、300 DPI", 1, "GLOBAL_SETTINGS")
     val ENTER_GAME_TIMER = SettingDef("enter_game_timer", "进入游戏计时", "80", "GLOBAL_SETTINGS")
     val DELAY_MULTIPLIER = SettingDef(
         "delay_multiplier", "延时倍率(低性能设备建议设置1.5-2.5)", "1", "GLOBAL_SETTINGS"
@@ -49,6 +50,7 @@ object GlobalSettings {
         EXTRACT_GLOBAL,
         EMAIL,
         PASSWORD,
+        AUTO_ADJUST_DISPLAY,
         ENTER_GAME_TIMER,
         DELAY_MULTIPLIER,
         RECORD_PROGRESS,

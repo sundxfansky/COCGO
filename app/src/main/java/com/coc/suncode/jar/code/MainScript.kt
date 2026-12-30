@@ -3,7 +3,6 @@ package com.coc.suncode.jar.code
 import com.coc.suncode.jar.features.FeatureRuntime
 import android.os.SystemClock
 import com.coc.suncode.core.data.database.GlobalVars
-import com.coc.suncode.core.util.basic.RunShell
 import com.coc.suncode.core.util.basic.ShowMessage
 import com.coc.suncode.core.util.basic.delayWithMultiplier
 import com.coc.suncode.core.util.basic.waitForPlay
@@ -81,11 +80,18 @@ suspend fun runMainScript() {
         FeatureRuntime.requireLogin()
 //        runTestCode()
 
-        RunShell.runNoOutput("am kill-all")//clean up memory
         // Use labeled block to skip remaining steps on failure
         run stepBlock@{
             if (!FeatureRuntime.run("login", "prepare")) {
-                delayWithMultiplier(2000)
+                // Avoid a tight retry loop when the only selected archive is missing.
+                if (!isBatchCreate && (accountStart..accountTotal).none { number ->
+                        number != InGamesVars.currentAccountNumber &&
+                            getConfigOrStop("${Schema.ACCOUNT_SETTINGS.ISOPEN.key}$number") == "1"
+                    }) {
+                    GlobalVars.isPlaying.value = false
+                    ShowMessage("账号${InGamesVars.currentAccountNumber}登录准备失败，已暂停，请检查登录方式或存档", false)
+                    waitForPlay()
+                } else delayWithMultiplier(2000)
                 return@stepBlock
             }
 

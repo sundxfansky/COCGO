@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "0cc164bfb9f0d17e",
+  "schemaVersion": "5649a795bc900b66",
   "modules": [
     {
       "name": "GLOBAL_SETTINGS",
@@ -57,6 +57,12 @@
           "displayName": "密码",
           "defaultValue": "free_for_testing",
           "kind": "password"
+        },
+        {
+          "key": "auto_adjust_display",
+          "displayName": "运行时自动调整到 1280×720、300 DPI",
+          "defaultValue": "1",
+          "kind": "toggle"
         },
         {
           "key": "enter_game_timer",

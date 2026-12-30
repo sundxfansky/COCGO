@@ -5,6 +5,7 @@ import android.os.Environment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -132,7 +133,13 @@ class RuntimeAccountSwitchTest {
             setConfig("game_version3", "1")
             setConfig("global_path3", "global-target")
             transport.addSave("sunGlobalGameSave", "global-target")
-            assertTrue(RuntimeAccountSwitch.switchTo(3))
+            var refreshed = false
+            assertTrue(RuntimeAccountSwitch.switchAndRefresh(3) {
+                assertEquals(3, InGamesVars.currentAccountNumber)
+                refreshed = true
+                true
+            })
+            assertTrue(refreshed)
             assertEquals(3, InGamesVars.currentAccountNumber)
             assertEquals(GameVersion.GLOBAL, InGamesVars.currentGameVersion)
             assertEquals("3", transport.memory.get("accountNumber").asString)
@@ -146,7 +153,8 @@ class RuntimeAccountSwitchTest {
     @Test
     fun cnRestoreIncludesDatabasesAndPersistsThePreviousAccount() = runBlocking {
         transport.addSave("sunCNGameSave", "save-1")
-        assertTrue(RuntimeAccountSwitch.switchTo(1))
+        // An unavailable village snapshot must not undo a successful switch.
+        assertTrue(RuntimeAccountSwitch.switchAndRefresh(1) { false })
         assertEquals("1", transport.memory.get("accountNumber").asString)
         assertTrue(transport.commands.any { it.contains("cp -R") && it.contains("save-1/databases/.") })
         assertFalse(GlobalVars.isPlaying.value)
@@ -179,7 +187,8 @@ class RuntimeAccountSwitchTest {
         transport.addSave("sunCNGameSave", "save-3")
         transport.directories.remove("${transport.sdPath}/sunFiles/sunCNGameSave/save-3/databases")
         assertFalse(RuntimeAccountSwitch.switchTo(3))
-        assertFalse(transport.commands.any { it.startsWith("rm ") || it.startsWith("cp ") || it.startsWith("am start") })
+        assertNull(RuntimeAccountSwitch.state().nextAccount)
+        assertFalse(transport.commands.any { it.startsWith("rm ") || it.startsWith("cp ") || it.startsWith("am ") })
     }
 
     @Test
@@ -256,6 +265,12 @@ class RuntimeAccountSwitchTest {
                 assertTrue(GlobalVars.isSwitchingAccount)
                 assertFalse(GlobalVars.isAutoRunEnabled)
                 finishSwitch.complete(Unit)
+                // No real overlay is composed in this fixture. Drive the same snapshot apply
+                // notifications a normal display frame delivers to the service collector.
+                while (!botRestarted.isCompleted) {
+                    onMain { Snapshot.sendApplyNotifications() }
+                    delay(20)
+                }
                 botRestarted.await()
                 assertFalse(GlobalVars.isPlaying.value)
                 assertFalse(GlobalVars.isSwitchingAccount)
@@ -299,6 +314,8 @@ class RuntimeAccountSwitchTest {
             // Exercise the service coordinator without creating real overlay windows or workers.
             service = ControlWindowService().also {
                 (it.lifecycle as LifecycleRegistry).currentState = Lifecycle.State.CREATED
+                // The service is constructed without onCreate, so attach its real mode collector.
+                it.startBotLogic()
                 it.switchToAccount(account)
             }
         }

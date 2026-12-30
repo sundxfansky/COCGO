@@ -19,6 +19,8 @@ import com.coc.suncode.core.system.checkpermissions.PermissionManager
 import com.coc.suncode.core.system.checkpermissions.RootStatus
 import com.coc.suncode.core.util.basic.ServerShell
 import com.google.gson.JsonObject
+import com.coc.suncode.jar.code.universal.smalltools.restoreCommand
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -38,6 +40,46 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LocalActionsTest {
     private fun newDirectory() = "${Environment.getExternalStorageDirectory().path}/sunFiles/.local-test-${UUID.randomUUID()}/"
+
+    @Test
+    fun archiveRestoreStagesBeforeReplacingAndRollsBackFailedCommit() = runBlocking {
+        val directory = newDirectory()
+        val actions = ServerActions(baseDir = directory)
+        val previous = GlobalVars.serverActions
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val work = File(context.cacheDir, "archive-${UUID.randomUUID()}")
+        val old = File(work, "destination")
+        val source = File(work, "source")
+        val folders = listOf("shared_prefs", "databases")
+        try {
+            assertTrue(actions.awaitReady())
+            GlobalVars.serverActions = actions
+            fun fixture(parent: File, folder: String, value: String) {
+                val dir = File(parent, folder)
+                check(dir.mkdirs())
+                File(dir, "marker").writeText(value)
+            }
+            folders.forEach { fixture(old, it, "original") }
+            fixture(source, folders.first(), "new")
+            val command = restoreCommand(source.path, old.path, folders)
+            assertFalse(ServerShell.exec(command).isSuccess)
+            folders.forEach { assertEquals("original", File(old, "$it/marker").readText()) }
+            fixture(source, folders.last(), "new")
+            // Fail after the first replacement to exercise the rollback trap with actual Android sh.
+            assertFalse(ServerShell.exec(command.replace("restorecon -R", "false")).isSuccess)
+            folders.forEach { assertEquals("original", File(old, "$it/marker").readText()) }
+            val result = ServerShell.exec(command)
+            assertTrue(result.out.joinToString(), result.isSuccess)
+            folders.forEach { assertEquals("new", File(old, "$it/marker").readText()) }
+            assertTrue(old.listFiles().orEmpty().none { it.name.startsWith(".sun-restore.") })
+        } finally {
+            GlobalVars.serverActions = previous
+            work.deleteRecursively()
+            delete(actions, directory + "sun_config.json")
+            delete(actions, directory)
+            actions.close()
+        }
+    }
 
     @Test
     fun rootOperationsUseSystemMountNamespace() = runBlocking {

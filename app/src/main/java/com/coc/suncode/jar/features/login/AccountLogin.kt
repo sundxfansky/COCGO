@@ -42,10 +42,9 @@ suspend fun loginConfiguredAccount(context: Context, index: Int): AccountLoginRe
             "0" -> {
                 val cn = version == GameVersion.CN
                 val save = getConfigOrStop("${if (cn) ACCOUNT_SETTINGS.CN_PATH.key else ACCOUNT_SETTINGS.GLOBAL_PATH.key}$index")
-                check(ServerShell.exec("am force-stop ${version.packageName}").isSuccess)
                 if (!writeGameFilesCore(
                     version.packageName, save, if (cn) "sunCNGameSave" else "sunGlobalGameSave",
-                    if (cn) listOf("shared_prefs", "databases") else listOf("shared_prefs"), killGame = false
+                    if (cn) listOf("shared_prefs", "databases") else listOf("shared_prefs")
                 )) return AccountLoginResult.FAILED
             }
             "1" -> Unit

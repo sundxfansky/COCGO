@@ -1,8 +1,6 @@
 package com.coc.suncode.jar.code.universal.buildings
 
 import android.graphics.Point
-import com.coc.suncode.jar.code.universal.GameVersion
-import com.coc.suncode.jar.code.universal.InGamesVars
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
@@ -35,11 +33,7 @@ object WorkerAndResearch {
             BaseType.Main -> MyColors.MainBaseWorkerSchemas
             BaseType.Builder -> MyColors.BuilderBaseWorkerSchemas
         }
-        val icons = if (InGamesVars.currentGameVersion == GameVersion.GLOBAL) {
-            listOf(if (baseType == BaseType.Main) MyColors.MainBaseBuildingUpgradeEntryGlobal else MyColors.NewBuilderBaseWorker) + oldIcons
-        } else {
-            oldIcons
-        }
+        val icons = listOf(if (baseType == BaseType.Main) MyColors.MainBaseBuildingUpgradeEntryGlobal else MyColors.NewBuilderBaseWorker) + oldIcons
         return findMultiColorsUntil(schemas = icons, duration = 1000)
     }
 
@@ -51,10 +45,8 @@ object WorkerAndResearch {
     suspend fun detectWorkerNumber(baseType: BaseType): WorkerInfo {
         // Must double-check to wait for a little bit, otherwise the detection will fail.
         if (!enterMainScreen(true)) return WorkerInfo(0, 0)
-        if (InGamesVars.currentGameVersion == GameVersion.GLOBAL) {
-            val icon = if (baseType == BaseType.Main) MyColors.MainBaseWorker6 else MyColors.NewBuilderBaseWorker
-            if (findMultiColors(icon, increment = 1) != null) return detectGlobalWorkers(baseType)
-        }
+        val icon = if (baseType == BaseType.Main) MyColors.MainBaseWorker6 else MyColors.NewBuilderBaseWorker
+        if (findMultiColors(icon, increment = 1) != null) return detectBottomWorkers(baseType)
         // The regular counter does not include the goblin worker.
         if (baseType == BaseType.Main && listOf(MyColors.GoblinWorker, MyColors.GoblinWorker2).any { findMultiColors(it) != null }) {
             return WorkerInfo(0, 6)
@@ -93,9 +85,19 @@ object WorkerAndResearch {
         return WorkerInfo(0, 0)
     }
 
-    private suspend fun detectGlobalWorkers(baseType: BaseType): WorkerInfo {
+    private suspend fun detectBottomWorkers(baseType: BaseType): WorkerInfo {
+        // The second counter in the two-column layout belongs to the laboratory.
+        if (baseType == BaseType.Main) {
+            val workers = parseWorkerInfo(TextRecognizer.recognizeSingleLine(1134, 541, 1194, 569))
+            if (workers.total > 0) return workers
+            // Retry the same column before considering a legacy single-counter layout.
+            val retry = parseWorkerInfo(TextRecognizer.recognizeSingleLine(1129, 541, 1194, 569))
+            if (retry.total > 0) return retry
+        }
         val results = TextRecognizer.recognizeSingleLine(1186, 531, 1247, 572)
         val recognized = parseWorkerInfo(results)
+        // A 0/1 or 1/1 in the right column may be the lab. Do not start a build on that evidence.
+        if (baseType == BaseType.Main && recognized.total == 1) return WorkerInfo(0, 0)
         if (recognized.total > 0) return recognized
 
         // The Builder Base counter may show a single available-worker digit.
@@ -117,6 +119,11 @@ object WorkerAndResearch {
         }
         val bugTag = when (baseType) {
             BaseType.Builder -> "Builder_Base_Research"; BaseType.Main -> "Main_Base_Research"
+        }
+
+        if (baseType == BaseType.Main && findMultiColors(MyColors.MainBaseWorker6, increment = 1) != null) {
+            val lab = parseWorkerInfo(TextRecognizer.recognizeSingleLine(1199, 543, 1259, 569))
+            if (lab.total > 0) return lab.available > 0
         }
 
         // MainBase-only: goblin researcher pre-check

@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.coc.suncode.core.data.database.GlobalVars
+import com.coc.suncode.core.system.display.GameDisplay
+import com.coc.suncode.core.util.basic.ShowMessage
 import com.coc.suncode.core.qq.QqAuthorizationManager
 import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import com.coc.suncode.core.util.basic.AccountSwitchInteraction
@@ -22,6 +24,10 @@ import kotlinx.coroutines.withContext
 /** The floating toolbar and both Web surfaces share the same account-switch operation. */
 internal object RuntimeControls {
     var isSwitchingAccount by mutableStateOf(false)
+        private set
+
+    // Snapshot observers may coalesce a fast switch's true/false busy transitions.
+    var switchGeneration by mutableStateOf(0L)
         private set
 
     private val ready get() = GlobalVars.isConfigLoaded && GlobalVars.pluginUI != null
@@ -95,13 +101,16 @@ internal object RuntimeControls {
             GlobalVars.isSwitchingAccount = true
             val switched = withContext(Dispatchers.IO + AccountSwitchInteraction) {
                 restoreDefaultInputMethod()
-                switcher.switchToAccount(account)
+                val app = context ?: ShowMessage.getContext()
+                if (app == null) switcher.switchToAccount(account)
+                else GameDisplay.duringGame(app) { switcher.switchToAccount(account) }
             }
             check(switched) { "切号失败，请查看设备日志。辅助保持暂停。" }
             if (context != null) enterRunMode(context, play = false)
         } finally {
             GlobalVars.isSwitchingAccount = false
             isSwitchingAccount = false
+            switchGeneration++
         }
     }
 

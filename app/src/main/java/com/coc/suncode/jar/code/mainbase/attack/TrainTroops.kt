@@ -1,6 +1,5 @@
 package com.coc.suncode.jar.code.mainbase.attack
 
-import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.util.basic.ShowMessage
 import com.coc.suncode.core.util.basic.delayWithMultiplier
@@ -8,6 +7,7 @@ import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
 import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.jar.code.colorschema.MyColors
+import com.coc.suncode.jar.code.colorschema.VillageControls
 import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.universal.enterMainScreen
 import com.coc.suncode.jar.code.universal.smalltools.StorageKeys
@@ -27,8 +27,7 @@ suspend fun mainBaseTrainTroops(): Boolean {
         GlobalVars.absorbEdge = 1
 
         // Open training menu
-        val isGlobal = InGamesVars.currentGameVersion == GameVersion.GLOBAL
-        val trainButtons = if (isGlobal) listOf(MyColors.TrainTroopsGlobal, MyColors.TrainTroops) else listOf(MyColors.TrainTroops)
+        val trainButtons = listOf(MyColors.TrainTroops, MyColors.TrainTroops2, VillageControls.battleEntry, MyColors.TrainTroopsGlobal)
         var point = findMultiColorsUntil(schemas = trainButtons, duration = 1500)
         if (point != null) {
             TouchActions.tap(point.x, point.y, delayTime = 500)
@@ -38,15 +37,14 @@ suspend fun mainBaseTrainTroops(): Boolean {
             return enterMainScreen()
         }
 
-        // The current global layout opens an army overview before the training editor.
-        val editArmy = if (isGlobal) findMultiColorsUntil(schemas = listOf(MyColors.EditArmyButton), duration = 600) else null
+        // The battle panel can lead to either editor layout, independently of the region.
+        val editArmy = findMultiColorsUntil(schemas = listOf(VillageControls.editArmy, MyColors.EditArmyButton), duration = 700)
         if (editArmy != null) TouchActions.tap(editArmy.x, editArmy.y, delayTime = 800)
 
-        val trainingScreens = if (editArmy != null) {
-            listOf(MyColors.TrainingPageGlobal)
-        } else {
-            listOf(MyColors.AttackInTrainingPage, MyColors.AttackInTrainingPage2, MyColors.AttackInTrainingPage3)
-        }
+        val trainingScreens = listOf(
+            MyColors.TrainingPageGlobal, MyColors.AttackInTrainingPage,
+            MyColors.AttackInTrainingPage2, MyColors.AttackInTrainingPage3
+        )
         point = findMultiColorsUntil(schemas = trainingScreens, duration = 1500)
         if (point == null) {
             ShowMessage("账号${InGamesVars.currentAccountNumber}，未找到训练标志")
@@ -133,6 +131,9 @@ suspend fun mainBaseTrainTroops(): Boolean {
         TouchActions.tap(219, 139, delayTime = 1000)
         TouchActions.tap(1232, 65, delayTime = 300)
 
+        if (editArmy != null && findMultiColorsUntil(
+                schemas = listOf(VillageControls.editArmy, MyColors.EditArmyButton), duration = 500
+            ) != null) TouchActions.tap(1220, 275, delayTime = 400)
         GlobalVars.absorbEdge = 0
         val returned = enterMainScreen()
         if (returned) writeMemory(storageKey, (System.currentTimeMillis() / 60_000).toString())

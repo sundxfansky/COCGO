@@ -51,6 +51,7 @@ class WebSettingsSession(
 ) {
     private val features by lazy { FeatureStore(context.applicationContext) }
     private var closed = false
+    private var startIssue: String? = null
 
     suspend fun request(method: String, params: JsonObject): JsonObject = when (method) {
         "getSettingsControls" -> controls()
@@ -127,6 +128,7 @@ class WebSettingsSession(
     }
 
     private fun controls() = JsonObject().apply {
+        startIssue?.let { addProperty("startIssue", it) }
         addProperty("autoRun", GlobalVars.isAutoRunEnabled)
         addProperty("seconds", GlobalVars.autoRunTimer)
         addProperty("updateRequired", HotUpdateManager.blocked)
@@ -139,7 +141,13 @@ class WebSettingsSession(
             if (!GlobalVars.isAutoRunEnabled) return
             GlobalVars.autoRunTimer--
             if (GlobalVars.autoRunTimer <= 0) {
-                close(play = true, refresh = true)
+                try {
+                    close(play = true, refresh = true)
+                } catch (error: SettingsRequestException) {
+                    // A failed countdown must leave the editor available to fix the settings.
+                    startIssue = error.message
+                    ShowMessage.record("未自动启动：${error.message}")
+                }
                 return
             }
         }
@@ -148,6 +156,13 @@ class WebSettingsSession(
     fun close(play: Boolean, refresh: Boolean): JsonObject {
         GlobalVars.isAutoRunEnabled = false
         if (refresh) GlobalVars.serverActions?.let { GlobalVars.pluginUI?.refreshConfigs(it) }
+        if (play) {
+            startIssue = null
+            if (!HotUpdateManager.canRun) throw SettingsRequestException(409, "请先在设备上完成更新")
+            if (!hasRunnableAccount { GlobalVars.configStates[it]?.value }) {
+                throw SettingsRequestException(400, "请在「账号」中至少开启一个账号后再开始")
+            }
+        }
         GlobalVars.updateWindowPosition = true
         GlobalVars.isPlaying.value = play
         AppStateManager.setMode(AppMode.Run)
@@ -311,4 +326,11 @@ class WebSettingsSession(
         val feedbackMutex = Mutex()
         val feedbackClient = OkHttpClient()
     }
+}
+
+// Batch creation intentionally does not depend on individual account switches.
+internal fun hasRunnableAccount(value: (String) -> String?): Boolean {
+    if (value("batch_create_account") == "1") return true
+    val count = value("account_count")?.toIntOrNull()?.takeIf { it in 1..10_000 } ?: return false
+    return (1..count).any { value("isopen$it") == "1" }
 }

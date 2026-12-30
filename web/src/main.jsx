@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import schema from './schema.json';
 import SettingsEditor, { acceptRuntimeSchema } from './SettingsEditor.jsx';
@@ -122,7 +122,7 @@ function DeviceWorkspace({ device, token, active, localActions }) {
   function edit(next) { if (current.current.metadata.readOnly || current.current.busy) return; setConfig(next); setDirty(true); revision.current++; }
   async function perform(action) { setBusy(true); setMessage(''); try { await action(); return true; } catch (error) { setMessage(error.message); return false; } finally { setBusy(false); } }
   async function save() {
-    await perform(async () => {
+    return perform(async () => {
       const submitted = normalizeConfig(validateConfig(current.current.config), current.current.catalog);
       const started = revision.current;
       try {
@@ -144,6 +144,17 @@ function DeviceWorkspace({ device, token, active, localActions }) {
   const readOnly = Boolean(metadata.readOnly);
   const deviceName = metadata.connection?.deviceName || device.name;
   const saveDisabled = readOnly || busy || (!dirty && (LOCAL || Number(version) !== 0)) || Boolean(conflict);
+  // The activity footer lives outside the editor. Use the same version-checked save path
+  // as the toolbar and never close a draft after a failed or conflicting write.
+  useImperativeHandle(localActions?.editor, () => ({
+    async prepareRun() {
+      if (!config || busy) throw Error('请等设置加载或保存完成后再开始');
+      if (conflict) throw Error('配置已更新，请先处理冲突');
+      if (dirty && (readOnly || !(await save()))) throw Error('未能保存当前设置，辅助尚未启动');
+    },
+  }));
+  const onDraftChange = localActions?.onDraftChange;
+  useLayoutEffect(() => { onDraftChange?.(dirty); }, [dirty, onDraftChange]);
   const refresh = () => dirty ? setReloadConfirm(true) : reload();
   const tools = active && page === 2 && (LOCAL ? <DeviceTools catalog={catalog} config={config} onChange={edit} readOnly={readOnly}
     busy={busy} activity={SURFACE === 'activity'} version={version} onVersion={(nextVersion) => {
@@ -310,10 +321,16 @@ function LocalSettingsApp() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const editor = useRef(null);
+  const [dirty, setDirty] = useState(false);
   async function action(method) {
     setBusy(true);
     setError('');
     try {
+      if (method === 'runSettings') {
+        if (!editor.current) throw Error('设置尚未加载完成');
+        await editor.current.prepareRun();
+      }
       await nativeRequest(method);
     } catch (failure) {
       setError(failure.message);
@@ -336,16 +353,16 @@ function LocalSettingsApp() {
     </div>}
     <div className="local-window-body settings-scroll">
       {ready ? <main className="dashboard compact-settings"><DeviceWorkspace device={localDevice} active localActions={{
-        busy, close: () => action('closeSettings'), countdown: controls?.autoRun ? controls.seconds : null,
+        busy, editor, onDraftChange: setDirty, close: () => action('closeSettings'), countdown: controls?.autoRun ? controls.seconds : null,
       }}/></main> : <main className="local-status">
         <Brand/>
         <p role="status">{startup?.message || startupMessages[startup?.status] || '正在启动…'}</p>
         {canRetry && <button type="button" disabled={busy} onClick={() => action('retryStartup')}>重新检测</button>}
       </main>}
     </div>
-    {error && <div className="local-window-error" role="alert">{error}</div>}
+    {(error || controls?.startIssue) && <div className="local-window-error" role="alert">{error || controls.startIssue}</div>}
     {ready && <footer className="local-window-actions">
-      <button type="button" aria-label="运行已保存配置" disabled={busy} onClick={() => action('runSettings')}><Icon name="play" size={15}/>开始</button>
+      <button type="button" disabled={busy} onClick={() => action('runSettings')}><Icon name="play" size={15}/>{dirty ? '保存并开始' : '开始'}</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => action('pauseSettings')}><Icon name="pause" size={15}/>暂停</button>
       <button type="button" className="text-button local-end" disabled={busy} onClick={() => action('exitSettings')}><Icon name="exit" size={15}/>退出</button>
     </footer>}

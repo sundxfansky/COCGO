@@ -2,6 +2,7 @@ package com.coc.suncode.jar.code.universal
 
 import com.coc.suncode.jar.code.colorschema.ColorSchema
 import android.graphics.Bitmap
+import android.os.SystemClock
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.cancellation.CancellationException
@@ -34,7 +35,7 @@ internal suspend fun awaitSwitchedGame(): Boolean = awaitMainScreen(isDoubleChec
 
 private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean): Boolean {
     // 1. Initialize the start time
-    val startTime = System.currentTimeMillis()
+    val startTime = SystemClock.elapsedRealtime()
     // 2. Get the timeout duration from GlobalVars (assumed to be in seconds)
     // We multiply by 1000 to compare milliseconds to milliseconds
     val timeoutSeconds = GlobalVars.configStates["enter_game_timer"]?.value?.toIntOrNull() ?: logAndRestart("enter main game error, can not get game timer")
@@ -46,7 +47,7 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
     // any known popup schema, i.e. an unrecognized screen is blocking progress.
     var stuckPasses = 0
     GlobalVars.absorbEdge = 0
-    while (System.currentTimeMillis() - startTime < timeoutMillis) {
+    while (SystemClock.elapsedRealtime() - startTime < timeoutMillis) {
         // Do not steal focus from the companion or send game-coordinate taps to its authorization UI.
         if (InGamesVars.currentGameVersion == GameVersion.CN &&
             GlobalVars.configStates["${Schema.ACCOUNT_SETTINGS.START_METHOD.key}${InGamesVars.currentAccountNumber}"]?.value == "2" &&
@@ -70,12 +71,17 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
                     return true
                 }
             }
-            if (!checkReconnections()) return false
-            ShowMessage("账号${InGamesVars.currentAccountNumber}，倒计时${((timeoutMillis - System.currentTimeMillis() + startTime) / 1000).toInt()}秒")
+            var retried = false
+            if (!checkReconnections { retried = true }) return false
+            if (retried) continue
+            // Foreground and image checks can outlast the deadline. Never tap after expiry.
+            val remaining = timeoutMillis - (SystemClock.elapsedRealtime() - startTime)
+            if (remaining <= 0) break
+            ShowMessage("账号${InGamesVars.currentAccountNumber}，倒计时${(remaining + 999) / 1000}秒")
             val matchedAdOrPopup = closeAdvertisements()
 
             // Click right bottom roughly every 5 seconds
-            if (clickRightBottomCounter++ >= 4) {
+            if (clickRightBottomCounter++ >= 4 && SystemClock.elapsedRealtime() - startTime < timeoutMillis) {
                 clickRightBottom(5)
                 clickRightBottomCounter = 0
             }
@@ -100,7 +106,8 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
         delay(1000)
     }
 
-    // Return false if the loop finishes without finding the main screen
+    // Loading may have finished during the last popup pass or delay.
+    if (isGameAtFront() && isInHomePage()) return !isDoubleCheck || isInHomePage()
     if (recoverGame) killGame()
     return false
 }
@@ -250,7 +257,11 @@ private suspend fun closeAdvertisements(): Boolean {
 suspend fun isInHomePage(): Boolean {
     val screen = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
         ?: return false
+    return isHomeFrame(screen)
+}
 
+// Replay the actual raw-buffer decision offline, including rejection of dialogs and menus.
+internal suspend fun isHomeFrame(screen: ScreenCaptureManager.CaptureResult): Boolean {
     suspend fun matches(schema: ColorSchema): Boolean =
         findMultiColors(byteBuffer = screen, schema = schema, increment = 1) != null
 

@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.coc.suncode.MainActivity
 import com.coc.suncode.core.data.database.GlobalVars
+import com.coc.suncode.core.system.display.GameDisplay
 import com.coc.suncode.core.qq.QqAuthorizationManager
 import com.coc.suncode.core.ui.floatingwindows.ControlWindowService
 import com.coc.suncode.core.ui.floatingwindows.UIWindowService
@@ -55,6 +56,8 @@ fun CheckRootScreen() {
             status = PermissionManager.checkAndGrantPermissions(activity) { status = it }
             if (status != RootStatus.GRANTED) return@LaunchedEffect
             withContext(Dispatchers.IO) {
+                // A force-stop can bypass the normal finally block.
+                GameDisplay.restore(activity.applicationContext)
                 if (GlobalVars.defaultInputMethod == null) {
                     val user = Process.myUid() / 100_000
                     val result = ServerShell.exec("settings --user $user get secure default_input_method")

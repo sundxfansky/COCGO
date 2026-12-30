@@ -24,13 +24,13 @@ class AccountSaveRestoreTest {
         transport.reply("{}")
         GlobalVars.serverActions = actions
         try {
-            assertFalse(writeGameFilesCore("com.example.game", "1", "fake-archive", listOf("shared_prefs", "databases"), killGame = false))
+            assertFalse(writeGameFilesCore("com.example.game", "1", "sunCNGameSave", listOf("shared_prefs", "databases"), killGame = false))
             assertTrue(transport.commands.last().contains("cp -R"))
-            assertTrue(transport.commands.count { it.startsWith("rm ") } == 1)
+            assertTrue(transport.commands.count { it.contains("cp -R") } == 1)
             transport.commands.clear()
             transport.missing = true
-            assertFalse(writeGameFilesCore("com.example.game", "1", "fake-archive", listOf("shared_prefs"), killGame = false))
-            assertTrue(transport.commands.none { it.startsWith("rm ") })
+            assertFalse(writeGameFilesCore("com.example.game", "1", "sunCNGameSave", listOf("shared_prefs"), killGame = false))
+            assertTrue(transport.commands.none { it.contains("cp -R") || it.startsWith("am ") })
         } finally {
             GlobalVars.serverActions = previous
             actions.close()
@@ -49,7 +49,7 @@ class AccountSaveRestoreTest {
             val values = action as? Map<*, *> ?: return true
             val command = values["command"] as? String ?: return true
             commands += command
-            receive(Gson().toJson(mapOf("status" to "success", "data" to "", "exitCode" to if (missing || command.startsWith("rm ")) 1 else 0)))
+            receive(Gson().toJson(mapOf("status" to "success", "data" to "", "exitCode" to if (missing || command.contains("cp -R")) 1 else 0)))
             return true
         }
         override fun close() = Unit

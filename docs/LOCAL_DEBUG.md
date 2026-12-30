@@ -107,3 +107,32 @@ Rust 中间产物：`rust_logic/target/`。
 **触摸被拒绝**：检查目标应用是否在前台、选择的版本和包名是否正确。触摸使用默认显示坐标，不支持后台游戏或独立虚拟显示。
 
 **配置保存失败**：保留当前配置和错误日志，检查外部路径可访问性及剩余空间；不要删除已有配置文件来掩盖错误。
+
+## 7. 游戏分辨率与断线回归
+
+「运行时自动调整到 1280×720、300 DPI」默认开启。开始运行或快速切号时，宿主通过 Root 工作进程读取默认显示器的有效尺寸和密度。竖屏设备的自然尺寸为 720×1280，游戏转为横屏后是 1280×720。已达标的项目不会写入。调整后会再次读取参数，确认失败则中止本次操作。
+
+这项调整会影响同一显示器上的其他应用。仅在工具栏暂停时保留运行环境，打开设置停止任务、快速切号结束或正常退出时恢复先前的覆盖值。若进程被强制终止，会在下次启动且 Root 就绪后重试恢复。恢复会保留用户后来手动改到其他值的项目。如需始终使用自己的设备参数，先进入设置，关闭此开关并保存。
+
+宿主负责调整和恢复，动态插件负责提供开关、识别画面和重试。更新已有调试安装时，应同时更新 APK 和已安装的编号插件。日志中的「插件加载成功」可核对文件名和摘要。全新安装没有外置插件时使用 APK 内置实现。
+
+### 在指定测试模拟器上复测
+
+先安装匹配的调试 APK 与测试 APK，停止辅助并授权 Root 和录屏。以下命令只针对指定设备，显示测试会临时改变整台设备的显示参数。如要测试实际切换，可使用原本就不符合目标参数的测试模拟器，比较测试前后的两次读数。
+
+```sh
+export ANDROID_SERIAL=emulator-5554
+runner=com.coc.suncode.test/androidx.test.runner.AndroidJUnitRunner
+adb shell wm size
+adb shell wm density
+adb shell am instrument -w -e testDisplay true -e class com.coc.suncode.core.data.websocket.DisplayRecoveryTest "$runner"
+adb shell wm size
+adb shell wm density
+adb shell am instrument -w -e testProjection true -e class com.coc.suncode.core.system.screencapture.ProjectionRotationTest "$runner"
+```
+
+离线识别回放使用应用私有缓存目录 `cache/village-replay/` 下的八张 1280×720 PNG。文件依次为村庄 `village.png`、连接中断 `retry.png`、战斗菜单 `battle.png`、配兵编辑 `editor.png`、建造列表 `build.png`、个人资料 `profile.png`、设置 `settings.png`、复制入口 `export.png`。使用本地脱敏画面，测试后移除缓存，不把账号截图打包进项目。回放会验证重试坐标和其他标签不触发重试，不向游戏发送触摸事件。
+
+```sh
+adb shell am instrument -w -e villageReplay true -e class com.coc.suncode.jar.code.universal.VillageReplayTest "$runner"
+```

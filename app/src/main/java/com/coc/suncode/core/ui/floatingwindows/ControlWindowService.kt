@@ -34,6 +34,8 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.coc.suncode.core.data.database.GlobalVars
+import com.coc.suncode.core.system.display.GameDisplay
+import com.coc.suncode.core.util.basic.waitForPlay
 import com.coc.suncode.core.system.hotupdate.HotUpdateManager
 import com.coc.suncode.core.util.basic.RunShell
 import com.coc.suncode.core.util.basic.ShowMessage
@@ -75,17 +77,21 @@ class ControlWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner 
         startOomProtection()
     }
 
-    private fun startBotLogic() {
+    internal fun startBotLogic() {
         serviceScope.launch {
             snapshotFlow {
                 // Observe replacement even when both writes to the pause barrier are coalesced.
                 val canRun = AppStateManager.currentMode == AppMode.Run && !UIWindowService.isSettingsVisible &&
                     !RuntimeControls.isSwitchingAccount && HotUpdateManager.canRun
-                canRun to HotUpdateManager.generation
+                Triple(canRun, HotUpdateManager.generation, RuntimeControls.switchGeneration)
             }
-                .collect { (canRun, _) ->
+                .collect { (canRun, _, _) ->
                     if (canRun) {
-                        BotRuntime.start(serviceScope) { GlobalVars.pluginUI?.runBot() }
+                        BotRuntime.start(serviceScope) {
+                            // Opening the paused toolbar must not change the user's display.
+                            if (GlobalVars.configStates["auto_adjust_display"]?.value == "1") waitForPlay()
+                            GameDisplay.duringGame(this@ControlWindowService) { GlobalVars.pluginUI?.runBot() }
+                        }
                     } else {
                         BotRuntime.stop()
                     }

@@ -1,7 +1,5 @@
 package com.coc.suncode.jar.code.universal.smalltools
 
-import com.coc.suncode.jar.code.universal.GameVersion
-import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.core.util.basic.ShowMessage
 import com.coc.suncode.core.util.basic.delayWithMultiplier
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
@@ -19,13 +17,9 @@ import kotlinx.coroutines.delay
  * Attempts to enter the Main Base, timing out after 30 seconds.
  */
 suspend fun enterMainBase(): Boolean {
-    val isGlobal = InGamesVars.currentGameVersion == GameVersion.GLOBAL
     val legacySchemas = MyColors.MainBaseWorkerSchemas + listOf(MyColors.GoblinWorker, MyColors.GoblinWorker2, MyColors.GoblinResearcher)
-    val mainBaseSchemas = if (isGlobal) {
-        listOf(MyColors.MainBaseBuildingUpgradeEntryGlobal, MyColors.MainBaseWorker6) + legacySchemas
-    } else {
-        legacySchemas
-    }
+    // Current CN builds also place the worker counter above the bottom-right hammer.
+    val mainBaseSchemas = listOf(MyColors.MainBaseWorker6, MyColors.MainBaseBuildingUpgradeEntryGlobal) + legacySchemas
     val loopStart = System.currentTimeMillis()
     clickRightBottom(1)
     while (System.currentTimeMillis() - loopStart < 30_000L) {

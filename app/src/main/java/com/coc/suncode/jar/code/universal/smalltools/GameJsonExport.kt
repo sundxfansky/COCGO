@@ -1,5 +1,6 @@
 package com.coc.suncode.jar.code.universal.smalltools
 
+import android.graphics.Point
 import android.os.Build
 import android.os.Environment
 import com.coc.suncode.core.data.cloud.CloudSyncManager
@@ -11,6 +12,7 @@ import com.coc.suncode.core.util.basic.delayWithMultiplier
 import com.coc.suncode.core.util.fileactions.FileHelper
 import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.jar.code.colorschema.MyColors
+import com.coc.suncode.jar.code.colorschema.VillageControls
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
@@ -29,7 +31,12 @@ private val gameJsonParser = GsonBuilder().setStrictness(Strictness.STRICT).crea
 /** Refreshes after a switch or once per day when enabled for ordinary logins. */
 suspend fun exportGameJson(): Boolean = exportGameJson(afterSwitch = false)
 
-internal suspend fun exportGameJson(afterSwitch: Boolean): Boolean {
+// The playback loop only needs a usable village screen. Quick switch must also report stale data.
+internal suspend fun exportGameJson(afterSwitch: Boolean, requireSnapshot: Boolean = false): Boolean {
+    suspend fun finish(saved: Boolean = false): Boolean {
+        val home = closeGameExportSettings(recoverGame = !requireSnapshot)
+        return home && (saved || !requireSnapshot)
+    }
     if (!afterSwitch && !getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.EXPORT_GAME_JSON.key)) return true
     val supported = try {
         ClipboardHelper.isAvailable()
@@ -38,11 +45,11 @@ internal suspend fun exportGameJson(afterSwitch: Boolean): Boolean {
     }
     if (!supported) {
         ShowMessage("导出游戏 JSON 需要更新宿主 APK")
-        return true
+        return !requireSnapshot
     }
     val version = InGamesVars.currentGameVersion
     val account = InGamesVars.currentAccountNumber
-    if (version == GameVersion.PRIVATE || account !in 1..10_000) return true
+    if (version == GameVersion.PRIVATE || account !in 1..10_000) return !requireSnapshot
     val key = StorageKeys.withAccountNumber("${StorageKeys.GAME_JSON_EXPORT}_${version.id}_", account)
     if (!afterSwitch && !checkMemoryFile(key, 1440)) return true
     if (!isGameAtFront() || !enterMainBase()) return false
@@ -52,17 +59,19 @@ internal suspend fun exportGameJson(afterSwitch: Boolean): Boolean {
     ShowMessage("账号$account，正在导出游戏数据")
     if (!openGameExportSettings(version)) {
         ShowMessage("未找到游戏设置入口")
-        return closeGameExportSettings()
+        return finish()
     }
 
-    TouchActions.swipe(630, 515, 630, 90, delayTime = 450)
-    delayWithMultiplier(350)
-    val copyY = if (version == GameVersion.CN) 300 else 450
-    val copyButton = findButtonByText(730, 210, 1190, 625, if (version == GameVersion.CN) "复制" else "Copy")
+    // Settings order varies by version. A guessed position can toggle unrelated options.
+    val copyButton = findExportButton(version) ?: run {
+        ShowMessage("未识别到复制按钮，已取消本次导出")
+        return finish()
+    }
     val copyStartedAt = System.currentTimeMillis()
-    TouchActions.tap(copyButton?.x ?: 910, copyButton?.y ?: copyY, delayTime = 650)
+    TouchActions.tap(copyButton.x, copyButton.y, delayTime = 650)
     val clipboard = ClipboardHelper.readClipboard()
     val export = freshGameJson(clipboard, copyStartedAt, previous)
+    var saved = false
     if (export != null) {
         val region = version.name.lowercase()
         val path = "${Environment.getExternalStorageDirectory().path}/sunFiles/exports/game-$region-$account.json"
@@ -76,8 +85,10 @@ internal suspend fun exportGameJson(afterSwitch: Boolean): Boolean {
             null
         }
         if (savedTimestamp != null && timestamp <= savedTimestamp) {
+            saved = true
             ShowMessage("账号$account，已有同一时间或更新的村庄数据")
         } else if (FileHelper.writeJson(path, export.toString())) {
+            saved = true
             try {
                 CloudSyncManager.queueVillageExport(region, account)
             } catch (_: NoSuchMethodError) {
@@ -91,10 +102,10 @@ internal suspend fun exportGameJson(afterSwitch: Boolean): Boolean {
     } else {
         ShowMessage("账号$account，未读取到本次复制的游戏 JSON")
     }
-    return closeGameExportSettings()
+    return finish(saved)
 }
 
-private suspend fun closeGameExportSettings(): Boolean {
+private suspend fun closeGameExportSettings(recoverGame: Boolean): Boolean {
     // Android Back closes nested game settings, whose close buttons vary by version.
     for (attempt in 1..3) {
         if (isInHomePage()) return true
@@ -102,10 +113,21 @@ private suspend fun closeGameExportSettings(): Boolean {
         RunShell.runNoOutput("input keyevent KEYCODE_BACK")
         delayWithMultiplier(350)
     }
-    return enterMainScreen()
+    return if (recoverGame) enterMainScreen() else isGameAtFront() && isInHomePage()
 }
 
 private suspend fun openGameExportSettings(version: GameVersion): Boolean {
+    val tabbed = version == GameVersion.CN && findMultiColorsUntil(
+        schemas = listOf(MyColors.MainBaseWorker6, MyColors.MainBaseBuildingUpgradeEntryGlobal), duration = 350
+    ) != null
+    if (tabbed) {
+        TouchActions.tap(70, 80, delayTime = 500)
+        if (findMultiColorsUntil(schemas = listOf(VillageControls.profileTabs), duration = 1200) == null) return false
+        TouchActions.tap(1010, 60, delayTime = 450)
+        val more = findMultiColorsUntil(schemas = listOf(VillageControls.moreSettings), duration = 1200) ?: return false
+        TouchActions.tap(more.x + 82, more.y + 12, delayTime = 450)
+        return true
+    }
     if (version == GameVersion.CN) {
         TouchActions.tap(1230, 450)
     } else {
@@ -122,6 +144,17 @@ private suspend fun openGameExportSettings(version: GameVersion): Boolean {
     if (version == GameVersion.CN) TouchActions.tap(630, 610, delayTime = 400)
     else TouchActions.tap(640, 635, delayTime = 400)
     return true
+}
+
+private suspend fun findExportButton(version: GameVersion): Point? {
+    val label = if (version == GameVersion.CN) "复制" else "Copy"
+    repeat(5) {
+        if (!isGameAtFront()) return null
+        TouchActions.swipe(630, 560, 630, 155, delayTime = 350)
+        delayWithMultiplier(600)
+        findButtonByText(780, 160, 1090, 620, label)?.let { return it }
+    }
+    return null
 }
 
 internal fun freshGameJson(clipboard: ClipboardText?, copyStartedAt: Long, previous: String?): JsonObject? {

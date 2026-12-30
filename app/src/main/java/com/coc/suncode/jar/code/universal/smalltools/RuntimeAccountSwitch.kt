@@ -54,7 +54,8 @@ object RuntimeAccountSwitch {
         return AccountSave(number, version, name).takeIf { SavePath.isValid(name) }
     }
 
-    private suspend fun saveExists(save: AccountSave) = ServerShell.exec("[ -d \"${save.source}\" ]").isSuccess
+    private suspend fun saveExists(save: AccountSave) =
+        save.subDirs.all { ServerShell.exec("[ -d \"${save.source}/$it\" ]").isSuccess }
 
     suspend fun state(): AccountSwitchState {
         if (!GlobalVars.isConfigLoaded || GlobalVars.serverActions == null) return AccountSwitchState()
@@ -64,7 +65,12 @@ object RuntimeAccountSwitch {
         return AccountSwitchState(previous, next)
     }
 
-    suspend fun switchTo(accountNumber: Int): Boolean {
+    suspend fun switchTo(accountNumber: Int): Boolean = switchAndRefresh(accountNumber) {
+        awaitSwitchedGame() && exportGameJson(afterSwitch = true, requireSnapshot = true)
+    }
+
+    // Keep the post-login wait separate so archive tests never operate on a real game.
+    internal suspend fun switchAndRefresh(accountNumber: Int, refreshVillage: suspend () -> Boolean): Boolean {
         val current = currentAccount()
         val save = accountSave(accountNumber)
         // Recheck after the bot has stopped: the toolbar snapshot may already be stale.
@@ -75,13 +81,7 @@ object RuntimeAccountSwitch {
             return false
         }
         ShowMessage("正在切换到账号 $accountNumber", isChecking = false)
-        if (!ServerShell.exec("am force-stop ${save.version.packageName}").isSuccess) {
-            ShowMessage("关闭游戏失败，辅助保持暂停", isChecking = false)
-            return false
-        }
-        if (!writeGameFilesCore(save.version.packageName, save.name, save.folder, save.subDirs, killGame = false)) {
-            return false
-        }
+        if (!writeGameFilesCore(save.version.packageName, save.name, save.folder, save.subDirs)) return false
         if (!ServerShell.exec("am start -n ${save.version.launchComponent}").isSuccess) {
             ShowMessage("游戏启动失败，辅助保持暂停", isChecking = false)
             return false
@@ -95,7 +95,7 @@ object RuntimeAccountSwitch {
         // Export only after the newly launched account reaches the village.
         try {
             if (withTimeoutOrNull(60_000L) {
-                awaitSwitchedGame() && exportGameJson(afterSwitch = true)
+                refreshVillage()
             } != true) {
                 ShowMessage("账号 $accountNumber 的村庄数据未更新，请查看游戏画面", isChecking = false)
             }
