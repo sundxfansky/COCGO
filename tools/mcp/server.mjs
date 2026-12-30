@@ -95,7 +95,16 @@ if (controlEnabled) {
       result.error = error.message
       result.warning = '请先用 device_status 核实当前状态，勿重复提交'
     }
-    const reply = await feedback(result, screenshot && device, settleMs, signal)
+    // The service starts asynchronously. Sample again after the settling delay, without replaying the action.
+    if (!result.error && (screenshot || action === 'start')) {
+      await sleep(settleMs, null, { signal })
+      try {
+        result.runtime = await device.debug('status')
+      } catch (error) {
+        result.statusWarning = error.message
+      }
+    }
+    const reply = await feedback(result, screenshot && device, result.error ? settleMs : 0, signal)
     return { ...reply, isError: Boolean(result.error) }
   }, true)
 }

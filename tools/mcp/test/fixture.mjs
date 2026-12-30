@@ -31,7 +31,7 @@ function adb(args) {
     if (serial === 'legacy') return 'Broadcast completed: result=0'
     const op = rest[rest.indexOf('op') + 1]
     if (op === 'start' || op === 'pause') playing = op === 'start'
-    const result = op === 'logs' ? { logs: 'Bearer sensitive\n密码=abc123\ntoken=test-session\n{\"password\":\"hidden\"}\nend' } : { deviceId: 'abc', playing }
+    const result = op === 'logs' ? { logs: 'Bearer sensitive\n密码=abc123\ntoken=test-session\n{\"password\":\"hidden\"}\nend' } : { deviceId: 'abc', playing, jobActive: op === 'status' && playing }
     return 'Broadcast completed: result=1, data="' + Buffer.from(JSON.stringify(result)).toString('base64') + '"'
   }
   if (cmd.startsWith('shell cmd package list')) return 'package:com.coc.suncode.test uid:999\npackage:com.coc.suncode uid:55'

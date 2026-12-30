@@ -71,6 +71,7 @@ test('local controls attach feedback and keep successful actions when capture fa
   const { call } = await connect(t, { COCGO_ALLOW_CONTROL: '1' })
   const started = await call('device_control', { serial: 'phone', action: 'start', settleMs: 0 })
   assert.equal(result(started).runtime.playing, true)
+  assert.equal(result(started).runtime.jobActive, true)
   assert.equal(started.content[2].mimeType, 'image/jpeg')
   const paused = await call('device_control', { serial: 'private', action: 'pause', settleMs: 0 })
   assert.equal(result(paused).runtime.playing, false)

@@ -8,6 +8,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.util.basic.ShowMessage
+import com.coc.suncode.core.util.basic.waitForPlay
 import com.coc.suncode.core.qq.QqAuthorizationManager
 import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
 import com.coc.suncode.core.util.touchactions.TouchActions
@@ -72,7 +73,24 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
             }
             if (!checkReconnections()) return false
             ShowMessage("账号${InGamesVars.currentAccountNumber}，倒计时${((timeoutMillis - System.currentTimeMillis() + startTime) / 1000).toInt()}秒")
-            val matchedAdOrPopup = closeAdvertisements()
+            val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
+                ?: logAndRestart("failed to take screenshot at close advertisement")
+            // Rotation can briefly return a portrait settings frame after the game gains focus.
+            if (frame.width < frame.height) {
+                delay(200)
+                continue
+            }
+            // Both update choices look like ordinary confirmations. Never tap either one automatically.
+            if (InGamesVars.currentGameVersion == GameVersion.CN &&
+                findMultiColors(schema = gameUpdateDialog, byteBuffer = frame, increment = 1) != null) {
+                GlobalVars.isAutoRunEnabled = false
+                GlobalVars.isPlaying.value = false
+                ShowMessage("检测到国服游戏更新提示，辅助已暂停，请先处理游戏更新", isChecking = false)
+                if (!recoverGame || GlobalVars.isSwitchingAccount) return false
+                waitForPlay()
+                continue
+            }
+            val matchedAdOrPopup = closeAdvertisements(frame)
 
             // Click right bottom roughly every 5 seconds
             if (clickRightBottomCounter++ >= 4) {
@@ -137,11 +155,18 @@ suspend fun clickRightBottom(times: Int, delayTime: Int = 50) {
 }
 
 
+// CN 1280x720: neutral panel, purple download bar and two separate green buttons.
+private val gameUpdateDialog = ColorSchema.parse(
+    198, 128, 203, 133, "C5CBD0",
+    "840|190|C5CBD0,150|340|E4A3DE,710|360|C231B0,590|345|E3A0DC," +
+        "60|480|6AE2C2,795|485|60DEB8,435|475|C5CBD0,60|516|24A65E,830|515|23AA61",
+    0, 0.9
+)
+
 // Returns true if any known popup/dialog/button schema was matched and tapped this pass,
 // so callers can detect "stuck" screens where no candidate schema covers what's on screen.
-private suspend fun closeAdvertisements(): Boolean {
-    // 1. Capture the screen and cast safely (Use 'var' so we can update it)
-    var screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: logAndRestart("failed to take screenshot at close advertisement")
+private suspend fun closeAdvertisements(frame: ScreenCaptureManager.CaptureResult): Boolean {
+    var screenBuffer = frame
     var matchedAny = false
 
     // 2. Define the schemas to check against
