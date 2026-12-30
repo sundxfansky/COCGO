@@ -62,6 +62,8 @@ Root 后端通过私有管道绑定宿主生命周期，退出和管道关闭时
 
 ## 4. 日志与验证
 
+使用 Codex 或其他 MCP 客户端调试时，参见 [MCP 调试指南](MCP_DEBUG.md)。可通过 ADB 查看运行状态、读取日志、截取当前画面或等待指定区域变化。
+
 ```sh
 ./gradlew -Pdevice=127.0.0.1:5555 debugLogs
 adb -s 127.0.0.1:5555 logcat -v time | rg 'sun_debug|sun_rust|Root|coc.suncode'
@@ -136,3 +138,15 @@ adb shell am instrument -w -e testProjection true -e class com.coc.suncode.core.
 ```sh
 adb shell am instrument -w -e villageReplay true -e class com.coc.suncode.jar.code.universal.VillageReplayTest "$runner"
 ```
+
+## 8. 国服游戏自动更新
+
+本功能随辅助运行，使用现有 Root 工作进程，不依赖电脑、MCP 或云端。升级旧版本辅助时，需同时更新宿主 APK 和编号 JAR。当前适配腾讯国服 `com.tencent.tmgp.supercell.clashofclans` 的 1280×720 横屏全量更新框。
+
+- 识别到确认框后，辅助点击左侧“是”。游戏自行下载并校验，可能产生较大的网络流量。遇到灰色下载进度框时，辅助直接跟踪进度。下载有单独的 45 分钟期限。
+- 下载期间的 `.mottd` 文件会预分配长度。日志中的百分比来自已写入的块数，仅供参考。辅助等待游戏生成稳定的 `*_apkupdate.apk` 文件，过滤不匹配的文件名与旧版本。
+- 存储紧张且设备明确支持仅清缓存时，辅助会释放该游戏的缓存。安装通过私有 Root 命令管道交给 Android 包管理器，指定国服包名，保留签名检查，不允许降级，不卸载原游戏。安装后核对版本、重新启动游戏，并仅在下载包与已安装的 APK 内容相同时移除重复下载。
+- 安装期间系统可能唤起太阳主页。此时宿主会关闭临时出现的主页，保留正在执行的任务。用户仍可通过悬浮栏暂停。系统安装界面不在 MCP 截图范围内，可用 `device_logs` 跟踪安装进度。
+- 安装失败、超时或下载反复无法启动时会记录原因并暂停。其他渠道、增量补丁和不同样式的更新框未验证。
+
+本机回归使用 Android 15 模拟器，从 19.100.1 覆盖升级至 19.101.1。单元测试 `CnGameUpdateTest` 覆盖真实采样颜色、下载状态和安装包筛选。设备测试 `GameUpdateLifecycleTest` 模拟安装期间连续两次重建主页。

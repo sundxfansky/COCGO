@@ -66,7 +66,10 @@ object RuntimeAccountSwitch {
     }
 
     suspend fun switchTo(accountNumber: Int): Boolean = switchAndRefresh(accountNumber) {
-        awaitSwitchedGame() && exportGameJson(afterSwitch = true, requireSnapshot = true)
+        // A mandatory download has its own deadline. Limit only the subsequent export.
+        awaitSwitchedGame() && withTimeoutOrNull(60_000L) {
+            exportGameJson(afterSwitch = true, requireSnapshot = true)
+        } == true
     }
 
     // Keep the post-login wait separate so archive tests never operate on a real game.
@@ -94,9 +97,7 @@ object RuntimeAccountSwitch {
         }
         // Export only after the newly launched account reaches the village.
         try {
-            if (withTimeoutOrNull(60_000L) {
-                refreshVillage()
-            } != true) {
+            if (!refreshVillage()) {
                 ShowMessage("账号 $accountNumber 的村庄数据未更新，请查看游戏画面", isChecking = false)
             }
         } catch (error: CancellationException) {

@@ -33,6 +33,7 @@ Root 环境下运行的部落冲突（Clash of Clans）自动化客户端：Kotl
 | `backend/` | 可选的云端配置同步后端（Go） |
 | `web/` | 可选的云端配置同步管理页面（React） |
 | `scripts/` | 本地开发环境搭建脚本 |
+| `tools/mcp/` | [AI 调试 MCP](docs/MCP_DEBUG.md)，支持运行状态、日志、截图与设备控制 |
 | `docs/` | 调试与部署文档 |
 
 ## 快速开始

@@ -9,6 +9,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.util.basic.ShowMessage
+import com.coc.suncode.core.util.basic.waitForPlay
 import com.coc.suncode.core.qq.QqAuthorizationManager
 import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
 import com.coc.suncode.core.util.touchactions.TouchActions
@@ -35,7 +36,7 @@ internal suspend fun awaitSwitchedGame(): Boolean = awaitMainScreen(isDoubleChec
 
 private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean): Boolean {
     // 1. Initialize the start time
-    val startTime = SystemClock.elapsedRealtime()
+    var startTime = SystemClock.elapsedRealtime()
     // 2. Get the timeout duration from GlobalVars (assumed to be in seconds)
     // We multiply by 1000 to compare milliseconds to milliseconds
     val timeoutSeconds = GlobalVars.configStates["enter_game_timer"]?.value?.toIntOrNull() ?: logAndRestart("enter main game error, can not get game timer")
@@ -46,6 +47,17 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
     // Counts consecutive passes where we're neither on the home page nor matched/tapped
     // any known popup schema, i.e. an unrecognized screen is blocking progress.
     var stuckPasses = 0
+    suspend fun updateAndReset(): Boolean {
+        if (!CnGameUpdate.finish()) {
+            GlobalVars.isAutoRunEnabled = false
+            GlobalVars.isPlaying.value = false
+            if (!recoverGame || GlobalVars.isSwitchingAccount) return false
+            waitForPlay()
+        }
+        startTime = SystemClock.elapsedRealtime()
+        stuckPasses = 0
+        return true
+    }
     GlobalVars.absorbEdge = 0
     while (SystemClock.elapsedRealtime() - startTime < timeoutMillis) {
         // Do not steal focus from the companion or send game-coordinate taps to its authorization UI.
@@ -58,6 +70,10 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
         }
         // 3. Insert your logic to check if the main screen is actually visible
         if (!isGameAtFront()) {
+            if (InGamesVars.currentGameVersion == GameVersion.CN && CnGameUpdate.pendingInstall()) {
+                if (!updateAndReset()) return false
+                continue
+            }
             if (recoverGame) runGame()
         } else {
             if (isInHomePage()) {
@@ -78,7 +94,18 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
             val remaining = timeoutMillis - (SystemClock.elapsedRealtime() - startTime)
             if (remaining <= 0) break
             ShowMessage("账号${InGamesVars.currentAccountNumber}，倒计时${(remaining + 999) / 1000}秒")
-            val matchedAdOrPopup = closeAdvertisements()
+            val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
+                ?: logAndRestart("failed to take screenshot at close advertisement")
+            // Rotation can briefly return a portrait settings frame after the game gains focus.
+            if (frame.width < frame.height) {
+                delay(200)
+                continue
+            }
+            if (InGamesVars.currentGameVersion == GameVersion.CN && CnGameUpdate.detect(frame) != null) {
+                if (!updateAndReset()) return false
+                continue
+            }
+            val matchedAdOrPopup = closeAdvertisements(frame)
 
             // Click right bottom roughly every 5 seconds
             if (clickRightBottomCounter++ >= 4 && SystemClock.elapsedRealtime() - startTime < timeoutMillis) {
@@ -146,9 +173,8 @@ suspend fun clickRightBottom(times: Int, delayTime: Int = 50) {
 
 // Returns true if any known popup/dialog/button schema was matched and tapped this pass,
 // so callers can detect "stuck" screens where no candidate schema covers what's on screen.
-private suspend fun closeAdvertisements(): Boolean {
-    // 1. Capture the screen and cast safely (Use 'var' so we can update it)
-    var screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: logAndRestart("failed to take screenshot at close advertisement")
+private suspend fun closeAdvertisements(frame: ScreenCaptureManager.CaptureResult): Boolean {
+    var screenBuffer = frame
     var matchedAny = false
 
     // 2. Define the schemas to check against
@@ -254,6 +280,15 @@ private suspend fun closeAdvertisements(): Boolean {
     return matchedAny
 }
 
+// CN 19.101: require the hammer, both resource add buttons and the battle button together.
+private val cnVillage = ColorSchema.parse(
+    1034, 587, 1039, 592, "0ECCFA",
+    "10|92|0FB7FC,104|81|10BBFD,34|30|E3D1BE,27|44|DDCAB6,70|58|0D70B7," +
+        "-77|-394|2CAC44,-68|-402|FFFFFF,-79|-344|2CAD44,-68|-352|FFFFFF," +
+        "-889|-2|0ECEFA,-896|95|0FB7FC,-791|91|0FB8FC,-786|13|0EC8FB",
+    0, 0.88
+)
+
 suspend fun isInHomePage(): Boolean {
     val screen = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
         ?: return false
@@ -264,6 +299,9 @@ suspend fun isInHomePage(): Boolean {
 internal suspend fun isHomeFrame(screen: ScreenCaptureManager.CaptureResult): Boolean {
     suspend fun matches(schema: ColorSchema): Boolean =
         findMultiColors(byteBuffer = screen, schema = schema, increment = 1) != null
+
+    if (screen.width == 1280 && screen.height == 720 && InGamesVars.currentGameVersion == GameVersion.CN &&
+        matches(cnVillage)) return true
 
     // The global layout no longer puts the worker indicator next to the old train button.
     if (matches(MyColors.Trophy) && matches(MyColors.BuildingHammer)) return true
