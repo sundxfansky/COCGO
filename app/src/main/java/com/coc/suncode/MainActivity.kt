@@ -26,6 +26,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Avoid resetting the bot or its Root worker during a package replacement.
+        if (GlobalVars.isInstallingGame) {
+            finish()
+            return
+        }
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         // Install the in-app log sinks before model extraction so startup failures are visible.
         ShowMessage.init(applicationContext)
@@ -59,6 +64,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (GlobalVars.isInstallingGame) {
+            finish()
+            return
+        }
         UIWindowService.isActivityVisible = true
         if (GlobalVars.isConfigLoaded && AppStateManager.currentMode == AppMode.Run) {
             // Returning to an existing launcher page must pause the active automation session.

@@ -94,8 +94,9 @@ object RuntimeAccountSwitch {
         }
         // Export only after the newly launched account reaches the village.
         try {
-            if (withTimeoutOrNull(60_000L) {
-                awaitSwitchedGame() && exportGameJson(afterSwitch = true)
+            // A mandatory download has its own deadline. Limit only the subsequent export.
+            if (!awaitSwitchedGame() || withTimeoutOrNull(60_000L) {
+                exportGameJson(afterSwitch = true)
             } != true) {
                 ShowMessage("账号 $accountNumber 的村庄数据未更新，请查看游戏画面", isChecking = false)
             }

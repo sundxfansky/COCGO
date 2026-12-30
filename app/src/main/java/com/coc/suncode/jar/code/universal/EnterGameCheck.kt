@@ -35,7 +35,7 @@ internal suspend fun awaitSwitchedGame(): Boolean = awaitMainScreen(isDoubleChec
 
 private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean): Boolean {
     // 1. Initialize the start time
-    val startTime = System.currentTimeMillis()
+    var startTime = System.currentTimeMillis()
     // 2. Get the timeout duration from GlobalVars (assumed to be in seconds)
     // We multiply by 1000 to compare milliseconds to milliseconds
     val timeoutSeconds = GlobalVars.configStates["enter_game_timer"]?.value?.toIntOrNull() ?: logAndRestart("enter main game error, can not get game timer")
@@ -46,6 +46,17 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
     // Counts consecutive passes where we're neither on the home page nor matched/tapped
     // any known popup schema, i.e. an unrecognized screen is blocking progress.
     var stuckPasses = 0
+    suspend fun updateAndReset(): Boolean {
+        if (!CnGameUpdate.finish()) {
+            GlobalVars.isAutoRunEnabled = false
+            GlobalVars.isPlaying.value = false
+            if (!recoverGame || GlobalVars.isSwitchingAccount) return false
+            waitForPlay()
+        }
+        startTime = System.currentTimeMillis()
+        stuckPasses = 0
+        return true
+    }
     GlobalVars.absorbEdge = 0
     while (System.currentTimeMillis() - startTime < timeoutMillis) {
         // Do not steal focus from the companion or send game-coordinate taps to its authorization UI.
@@ -58,6 +69,10 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
         }
         // 3. Insert your logic to check if the main screen is actually visible
         if (!isGameAtFront()) {
+            if (InGamesVars.currentGameVersion == GameVersion.CN && CnGameUpdate.pendingInstall()) {
+                if (!updateAndReset()) return false
+                continue
+            }
             if (recoverGame) runGame()
         } else {
             if (isInHomePage()) {
@@ -80,14 +95,8 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
                 delay(200)
                 continue
             }
-            // Both update choices look like ordinary confirmations. Never tap either one automatically.
-            if (InGamesVars.currentGameVersion == GameVersion.CN &&
-                findMultiColors(schema = gameUpdateDialog, byteBuffer = frame, increment = 1) != null) {
-                GlobalVars.isAutoRunEnabled = false
-                GlobalVars.isPlaying.value = false
-                ShowMessage("检测到国服游戏更新提示，辅助已暂停，请先处理游戏更新", isChecking = false)
-                if (!recoverGame || GlobalVars.isSwitchingAccount) return false
-                waitForPlay()
+            if (InGamesVars.currentGameVersion == GameVersion.CN && CnGameUpdate.detect(frame) != null) {
+                if (!updateAndReset()) return false
                 continue
             }
             val matchedAdOrPopup = closeAdvertisements(frame)
@@ -154,14 +163,6 @@ suspend fun clickRightBottom(times: Int, delayTime: Int = 50) {
     }
 }
 
-
-// CN 1280x720: neutral panel, purple download bar and two separate green buttons.
-private val gameUpdateDialog = ColorSchema.parse(
-    198, 128, 203, 133, "C5CBD0",
-    "840|190|C5CBD0,150|340|E4A3DE,710|360|C231B0,590|345|E3A0DC," +
-        "60|480|6AE2C2,795|485|60DEB8,435|475|C5CBD0,60|516|24A65E,830|515|23AA61",
-    0, 0.9
-)
 
 // Returns true if any known popup/dialog/button schema was matched and tapped this pass,
 // so callers can detect "stuck" screens where no candidate schema covers what's on screen.
@@ -272,12 +273,24 @@ private suspend fun closeAdvertisements(frame: ScreenCaptureManager.CaptureResul
     return matchedAny
 }
 
+// CN 19.101: require the hammer, both resource add buttons and the battle button together.
+private val cnVillage = ColorSchema.parse(
+    1034, 587, 1039, 592, "0ECCFA",
+    "10|92|0FB7FC,104|81|10BBFD,34|30|E3D1BE,27|44|DDCAB6,70|58|0D70B7," +
+        "-77|-394|2CAC44,-68|-402|FFFFFF,-79|-344|2CAD44,-68|-352|FFFFFF," +
+        "-889|-2|0ECEFA,-896|95|0FB7FC,-791|91|0FB8FC,-786|13|0EC8FB",
+    0, 0.88
+)
+
 suspend fun isInHomePage(): Boolean {
     val screen = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
         ?: return false
 
     suspend fun matches(schema: ColorSchema): Boolean =
         findMultiColors(byteBuffer = screen, schema = schema, increment = 1) != null
+
+    if (screen.width == 1280 && screen.height == 720 && InGamesVars.currentGameVersion == GameVersion.CN &&
+        matches(cnVillage)) return true
 
     // The global layout no longer puts the worker indicator next to the old train button.
     if (matches(MyColors.Trophy) && matches(MyColors.BuildingHammer)) return true

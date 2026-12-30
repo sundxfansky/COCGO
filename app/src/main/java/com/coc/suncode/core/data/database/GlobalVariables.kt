@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import java.util.concurrent.ConcurrentHashMap
 
 object GlobalVars {
+    // Package replacement can briefly expose the launcher underneath the Android installer.
+    @Volatile var isInstallingGame = false
+
     // --- Volatile fields (no Compose reactivity, thread-safe reads/writes) ---
     // A new plugin must invalidate the currently composed UI after a successful reload.
     var pluginUI by mutableStateOf<MainCode?>(null)
