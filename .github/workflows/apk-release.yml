@@ -34,6 +34,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        # The JetBrains installer reads this environment variable for GitHub API requests.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with:
           distribution: jetbrains
           java-version: '21'
