@@ -2,6 +2,35 @@
 
 新的发布链路为：编译独立 DEX JAR → 兼容旧格式的 ChaCha20 包装 → RSA/SHA-256 签名 → 管理员上传 → 客户端验签 → 停止旧脚本 → 加载新版。签名覆盖 `文件名 UTF-8 + NUL + 完整密文`，因此不能通过改名伪造新版本。
 
+## GitHub Releases
+
+在仓库的 **Settings → Secrets and variables → Actions** 中配置以下项目。覆盖安装时，必须沿用设备上原正式版的 Android 签名密钥，并使用更高的 `versionCode`。请保留离线备份，并限制正式标签的创建权限。
+
+| 类型 | 名称 | 内容 |
+|---|---|---|
+| Secret | `ANDROID_KEYSTORE_BASE64` | 正式签名库（JKS 或 PKCS12）的单行 Base64 |
+| Secret | `ANDROID_KEY_ALIAS` | 签名别名，例如 Windows 发布脚本使用的 `cocgo` |
+| Secret | `SUN_STORE_PASS` | 签名库密码 |
+| Secret | `SUN_KEY_PASS` | 私钥密码，与库密码相同时可省略 |
+| Variable | `HOT_UPDATE_PUBLIC_KEY` | 可选，填写与服务端 `PLUGIN_PUBLIC_KEY` 相同的公钥。留空时宿主无法验证远程热更新 |
+
+在仓库目录中，可用已登录的 GitHub CLI 直接写入签名库，避免把 Base64 内容打印到终端。其余 Secret 可通过 `gh secret set 名称` 的交互提示输入。
+
+```sh
+openssl base64 -A -in /private/location/android.p12 | gh secret set ANDROID_KEYSTORE_BASE64
+```
+
+将[发布工作流](../.github/workflows/apk-release.yml)合入目标提交后，在该提交上执行以下命令。示例版本号请按实际发布版本调整。
+
+```sh
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+- 仅新建的 `v主版本.次版本.补丁` 正式标签触发发布。数字不允许前导零，次版本和补丁均为 0–999。`versionCode = 主版本 × 1000000 + 次版本 × 1000 + 补丁`，范围为 1–2100000000。例如 `v1.2.3` 对应 `versionName=1.2.3`、`versionCode=1002003`。
+- 工作流自动创建 Release 并上传 `COCGO-v1.2.3.apk` 和 `COCGO-v1.2.3.apk.sha256`。请勿提前创建同名 Release。若签名配置缺失，补齐后可在 Actions 中重跑失败的任务。
+- 此流程只发布 APK。云端管理页面上传用的签名 ZIP 仍由下方离线流程生成。无需向 GitHub 上传 RSA 更新私钥。
+
 ## 一次性配置
 
 在受控的私有目录生成发布密钥（不要放进仓库或上传到云端）：

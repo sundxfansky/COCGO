@@ -81,6 +81,10 @@ Root 后端随主应用构建，不需要构建、复制或安装 `server.apk`�
 | 云配置后端 | Go, SQLite |
 | 云配置前端 | React, Vite |
 
+## 通过 GitHub 标签发布 APK
+
+首次发布前请先[配置 Android 正式签名](docs/PLUGIN_RELEASE.md#github-releases)。在包含发布工作流的提交上创建并推送正式标签，例如 `git tag v1.2.3 && git push origin v1.2.3`。GitHub Actions 会将签名 APK 和 SHA-256 校验文件发布到 GitHub Releases。仅推送标签不会触发云端部署，`v1.2.3-rc.1` 等预发布标签也不会触发 APK 发布。
+
 ## 云端配置同步（可选）
 
 `backend/` 与 `web/` 提供一套可独立部署的设备配置管理服务。一个管理账号接入多台设备，顶部设备标签切换各自的设置；每台设备的配置、版本和草稿独立。客户端启用远端同步后本地只读，每 30 秒检查版本，变化时才下载完整设置。不部署不影响客户端本地运行。部署方式与接口说明见 [`docs/CLOUD_DEPLOYMENT.md`](docs/CLOUD_DEPLOYMENT.md)。
