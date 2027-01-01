@@ -63,6 +63,10 @@ internal suspend fun overlayPopup(frame: CaptureResult, screen: VillageScreen): 
             single("close_info", point, base)
         }
         screen.settingsWindow && hasSettingsClose(frame) -> single("close_settings", EntryPoint(1119, 60))
+        screen == VillageScreen.CARD_PROMO -> {
+            if (InGamesVars.currentGameVersion != GameVersion.CN || !cardPromo(frame)) return null
+            single("close_card_promo", EntryPoint(1107, 76, 850))
+        }
         screen == VillageScreen.SKIN_PROMO -> {
             if (InGamesVars.currentGameVersion != GameVersion.CN || !skinPromo(frame)) return null
             single("close_skin_promo", EntryPoint(1107, 76, 850))
@@ -88,7 +92,7 @@ private val legacySchemas by lazy {
 internal suspend fun legacyPopup(
     frame: CaptureResult, main: Boolean, daily: Boolean, builder: Boolean
 ): EntryPopup? {
-    if (!validVillageFrame(frame) || villageScreen(frame) != VillageScreen.UNKNOWN) return null
+    if (!validVillageFrame(frame) || promoClose(frame) || villageScreen(frame) != VillageScreen.UNKNOWN) return null
     suspend fun match(schema: ColorSchema) = findMultiColors(schema, byteBuffer = frame, increment = 1)
     fun plan(action: String, vararg points: EntryPoint) =
         EntryPopup(VillageScreen.UNKNOWN, action, points.toList())

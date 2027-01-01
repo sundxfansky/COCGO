@@ -185,6 +185,7 @@ class SingleFeatureTest {
         }
         withTimeout(110_000) {
             var last: VillageScreen? = null
+            var dismissed: EntryPopup? = null
             var stable = 0
             while (stable < 2) {
                 delay(550)
@@ -208,9 +209,12 @@ class SingleFeatureTest {
                 }
                 if (screen.launchOverlay && screen == last) {
                     val popup = requireNotNull(overlayPopup(frame, screen))
-                    snap(popup.action, frame)
-                    check(dismissVillageOverlay(screen, SystemClock.elapsedRealtime() + 8_000))
-                    note("stage=recover action=${popup.action} count=${popup.marker.coerceAtLeast(0)}")
+                    if (popup != dismissed) {
+                        snap(popup.action, frame)
+                        check(dismissVillageOverlay(screen, SystemClock.elapsedRealtime() + 8_000))
+                        note("stage=recover action=${popup.action} count=${popup.marker.coerceAtLeast(0)}")
+                        dismissed = popup
+                    }
                 }
                 check(screen != VillageScreen.BATTLE)
                 stable = if (screen.base == null) 0 else if (screen == last) stable + 1 else 1

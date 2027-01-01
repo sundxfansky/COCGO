@@ -73,11 +73,17 @@ class AttackReplayTest {
                     val selected = (50..1230 step 4).firstOrNull { selectedCard(f, it) }
                     val home = resultButton(f)
                     val reward = rewardStep(f)
+                    // Inspect the proposed action without injecting input on the device.
+                    val popup = if (screen.launchOverlay) requireNotNull(overlayPopup(f, screen)) else null
+                    val point = popup?.points?.singleOrNull()
+                    if (screen == VillageScreen.SKIN_PROMO || screen == VillageScreen.CARD_PROMO) {
+                        check(point?.x == 1107 && point.y == 76 && popup?.action?.startsWith("close_") == true)
+                    }
                     val numbers = loot?.let { "${it.gold},${it.elixir},${it.darkElixir}" }
                     val line = "name=$name pid=${Process.myPid()} screen=$screen phase=$phase loot=$numbers " +
                         "header=${hasArmyHeader(f)} confirm=${hasArmyConfirm(f)} icons=${visibleArmyIcons(f, armyLoad(f))} " +
                         "drawer=${troopDrawer(f)} visible=${visibleDrawerIcons(f)} back=$home reward=${reward?.screen} left=${reward?.left} " +
-                        "selected=$selected spent=$spent cards=$available"
+                        "popup=${popup?.action} x=${point?.x} y=${point?.y} selected=$selected spent=$spent cards=$available"
                     runner.sendStatus(2, Bundle().apply { putString("replay", line) })
                 } finally {
                     bitmap.recycle()
