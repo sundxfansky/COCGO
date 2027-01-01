@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "5649a795bc900b66",
+  "schemaVersion": "d7162269d267c4f7",
   "modules": [
     {
       "name": "GLOBAL_SETTINGS",
@@ -514,9 +514,10 @@
         },
         {
           "key": "play_ladder",
-          "displayName": "排位对战",
+          "displayName": "排位对战（旧版，仅保留设置）",
           "defaultValue": "0",
-          "kind": "toggle"
+          "kind": "toggle",
+          "help": "当前版本使用下方的「排位对战」开关。此项只用于保留旧配置。"
         },
         {
           "key": "change_base",
@@ -838,7 +839,7 @@
           "key": "upgrade_equipments_strict_priority",
           "displayName": "严格遵循装备优先级",
           "defaultValue": "0",
-          "kind": "number"
+          "kind": "toggle"
         },
         {
           "key": "claim_villager_commissions",

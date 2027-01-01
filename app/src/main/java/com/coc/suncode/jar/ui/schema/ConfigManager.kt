@@ -15,18 +15,21 @@ object ConfigManager {
     /**
      * Initializes all config states from the provided ServerActions.
      */
-    fun initializeAllConfigs(actions: ServerActions) {
-        val accountCount = actions.getValue("account_count")?.toIntOrNull() ?: 3
-        val independent = actions.getValue(Schema.GLOBAL_SETTINGS.ACCOUNT_PROFILES_VERSION.key) == "1"
+    fun initializeAllConfigs(actions: ServerActions) = initializeFrom(actions::getValue)
+
+    internal fun initializeFrom(getValue: (String) -> String?) {
+        val accountCount = getValue("account_count")?.toIntOrNull()?.takeIf { it in 1..10_000 }
+            ?: Schema.GLOBAL_SETTINGS.ACCOUNT_COUNT.defaultValue.toString().toInt()
+        val independent = getValue(Schema.GLOBAL_SETTINGS.ACCOUNT_PROFILES_VERSION.key) == "1"
 
         SchemaRegistry.ALL_MODULES.forEach { module ->
             when (module.scope) {
                 Scope.GLOBAL -> {
                     module.settings.forEach { def ->
                         // Migrate the local cooldown setting while preferring an explicit canonical value.
-                        val savedValue = actions.getValue(def.key)
+                        val savedValue = getValue(def.key)
                             ?: if (def.key == Schema.GLOBAL_SETTINGS.AFTER_KICK_COOLDOWN_MINUTES.key) {
-                                actions.getValue("after_kick_wait_minutes")
+                                getValue("after_kick_wait_minutes")
                             } else null
                         GlobalVars.configStates.getOrPut(def.key) {
                             mutableStateOf(savedValue ?: def.defaultValue.toString())
@@ -38,7 +41,7 @@ object ConfigManager {
                     for (i in 1..accountCount) {
                         module.settings.forEach { def ->
                             val key = "${def.key}${i}"
-                            val savedValue = actions.getValue(key)
+                            val savedValue = getValue(key)
                             val defaultValue = accountDefault(def, i)
                             GlobalVars.configStates.getOrPut(key) {
                                 mutableStateOf(savedValue ?: defaultValue)
@@ -50,14 +53,14 @@ object ConfigManager {
                 Scope.PROFILE -> {
                     for (i in 1..accountCount) {
                         // Read from the immutable saved snapshot before publishing each account's own copy.
-                        val source = if (independent) i else actions.getValue("${Schema.ACCOUNT_SETTINGS.ACCOUNT_CONFIG.key}$i")
+                        val source = if (independent) i else getValue("${Schema.ACCOUNT_SETTINGS.ACCOUNT_CONFIG.key}$i")
                             ?.toIntOrNull()?.takeIf { it > 0 } ?: 1
                         module.settings.forEach { def ->
                             val key = "${def.key}_c$i"
-                            val savedValue = actions.getValue("${def.key}_c$source")
+                            val savedValue = getValue("${def.key}_c$source")
                                 ?: if (def.key == Schema.BUILDER_BASE_SETTINGS.ENABLED.key) {
                                     // Convert the legacy negative toggle into the positive world master switch.
-                                    if (actions.getValue("${Schema.BUILDER_BASE_SETTINGS.NO_BUILDER_BASE.key}_c$source") == "1") "0" else "1"
+                                    if (getValue("${Schema.BUILDER_BASE_SETTINGS.NO_BUILDER_BASE.key}_c$source") == "1") "0" else "1"
                                 } else null
                             GlobalVars.configStates.getOrPut(key) {
                                 mutableStateOf(savedValue ?: def.defaultValue.toString())
@@ -67,6 +70,7 @@ object ConfigManager {
                 }
             }
         }
+        GlobalVars.configStates[Schema.GLOBAL_SETTINGS.ACCOUNT_COUNT.key]?.value = accountCount.toString()
         GlobalVars.configStates[Schema.GLOBAL_SETTINGS.CONFIG_COUNT.key]?.value = accountCount.toString()
         GlobalVars.configStates[Schema.GLOBAL_SETTINGS.ACCOUNT_PROFILES_VERSION.key]?.value = "1"
         for (i in 1..accountCount) {
@@ -79,15 +83,6 @@ object ConfigManager {
     /** The QQ grant slot an account reads; fixed to the account index and not user-editable. */
     fun qqAuthorizationSlot(account: Int): Int = account
 
-    /** World profile modules copied by [syncAccountProfiles], split by world. */
-    private val MAIN_BASE_MODULES = setOf(
-        "MAIN_BASE_SETTINGS", "MAIN_BASE_TROOPS_AND_SPELLS", "MAIN_BASE_BUILDINGS", "MAIN_BASE_PETS", "MAIN_BASE_BUILDING_PRIORITIES",
-        "MAIN_BASE_RESEARCH_PRIORITIES", "MAIN_BASE_PET_PRIORITIES"
-    )
-    private val BUILDER_BASE_MODULES = setOf(
-        "BUILDER_BASE_SETTINGS", "BUILDER_BASE_TROOPS", "BUILDER_BASE_BUILDINGS", "BUILDER_BASE_BUILDINGS_PRIORITY"
-    )
-
     /**
      * Copies the main-world profile (and optionally the builder-base profile) of [source] into every account of
      * [targets] except the source itself. Only in-memory states change; the caller saves them like any other edit.
@@ -95,7 +90,8 @@ object ConfigManager {
      */
     fun syncAccountProfiles(source: Int, targets: IntRange, includeBuilderBase: Boolean): Int {
         val modules = SchemaRegistry.ALL_MODULES.filter {
-            it.scope == Scope.PROFILE && (it.name in MAIN_BASE_MODULES || (includeBuilderBase && it.name in BUILDER_BASE_MODULES))
+            it.scope == Scope.PROFILE && (it.name.startsWith("MAIN_BASE_") ||
+                (includeBuilderBase && it.name.startsWith("BUILDER_BASE_")))
         }
         val accounts = targets.filter { it != source }
         if (accounts.isEmpty()) return 0

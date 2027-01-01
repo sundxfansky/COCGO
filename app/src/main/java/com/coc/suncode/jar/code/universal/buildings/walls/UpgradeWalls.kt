@@ -3,6 +3,7 @@ package com.coc.suncode.jar.code.universal.buildings.walls
 import com.coc.suncode.core.util.basic.delayWithMultiplier
 import com.coc.suncode.jar.code.universal.buildings.BaseType
 import com.coc.suncode.jar.code.universal.buildings.WorkerAndResearch
+import com.coc.suncode.jar.code.universal.buildings.wallThresholdKey
 import com.coc.suncode.jar.code.universal.buildings.upgrade.UpgradeResult
 import com.coc.suncode.jar.code.universal.buildings.upgrade.WallType
 import com.coc.suncode.jar.code.universal.buildings.upgrade.upgradeAllExistingBuildings
@@ -26,15 +27,9 @@ suspend fun upgradeWalls(currentBase: BaseType): Boolean {
     if (workerNumber.available < 1 || workerNumber.total < 1) {
         return true
     }
-    // Use the appropriate threshold key and display name based on the current base type
-    val (wallThresholdKey, wallThresholdName) = when (currentBase) {
-        BaseType.Main -> Schema.MAIN_BASE_SETTINGS.UPGRADE_WALL_THRESHOLD.key to
-            Schema.MAIN_BASE_SETTINGS.UPGRADE_WALL_THRESHOLD.displayName
-        BaseType.Builder -> Schema.BUILDER_BASE_SETTINGS.BUILDER_BASE_UPGRADE_WALL_THRESHOLD.key to
-            Schema.BUILDER_BASE_SETTINGS.BUILDER_BASE_UPGRADE_WALL_THRESHOLD.displayName
-    }
-    val thresholds = 25.coerceAtLeast(getConfigRuntime(wallThresholdKey).toIntOrNull()
-        ?: logAndRestart("$wallThresholdName 必须是数字，请检查配置"))
+    val setting = wallThresholdKey(currentBase)
+    val thresholds = (getConfigRuntime(setting.key).toIntOrNull()
+        ?: logAndRestart("${setting.displayName} 必须是数字，请检查配置")).coerceAtLeast(25)
     val startTime = System.currentTimeMillis()
     val timeoutMs = 5 * 60 * 1000L // 5 minutes
 
@@ -43,7 +38,7 @@ suspend fun upgradeWalls(currentBase: BaseType): Boolean {
         val currentResourcePercentage = calculateResourcesPercentage(currentBase)
         ShowMessage("当前金币百分比${currentResourcePercentage.gold}\n设置阈值${thresholds}")
         
-        if (currentResourcePercentage.gold < thresholds) break
+        if (currentResourcePercentage.gold <= thresholds) break
         
         when (upgradeAllExistingBuildings(listOf("城墙"), currentBase, skipOrdering = true, WallType.Gold)) {
             UpgradeResult.Failure -> return false
@@ -58,7 +53,7 @@ suspend fun upgradeWalls(currentBase: BaseType): Boolean {
         val currentResourcePercentage = calculateResourcesPercentage(currentBase)
         ShowMessage("当前圣水百分比${currentResourcePercentage.elixir}\n设置阈值${thresholds}")
         
-        if (currentResourcePercentage.elixir < thresholds) break
+        if (currentResourcePercentage.elixir <= thresholds) break
         
         when (upgradeAllExistingBuildings(listOf("城墙"), currentBase, skipOrdering = true, WallType.Elixir)) {
             UpgradeResult.Failure -> return false

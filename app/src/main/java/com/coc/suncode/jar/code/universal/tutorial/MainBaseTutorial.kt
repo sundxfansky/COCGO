@@ -13,8 +13,13 @@ import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
 import com.coc.suncode.jar.code.universal.smalltools.getStaticConfig
 import com.coc.suncode.jar.code.universal.smalltools.reExtractGameSavings
 import com.coc.suncode.jar.code.universal.smalltools.inputGameText
+import com.coc.suncode.jar.code.universal.smalltools.isGameAtFront
 import com.coc.suncode.jar.ui.schema.Schema
 
+
+// Normal accounts may encounter a tutorial too. The creation preference must not apply there.
+internal fun creationSpeedupEnabled() = getStaticConfig(Schema.GLOBAL_SETTINGS.BATCH_CREATE_ACCOUNT.key) == "1" &&
+    getStaticConfig(Schema.GLOBAL_SETTINGS.CREATE_GEM_BUILD.key) == "1"
 
 suspend fun mainBaseTutorial(): Boolean {
     // Standard schemas that follow a simple "find and tap" pattern
@@ -49,8 +54,7 @@ suspend fun mainBaseTutorial(): Boolean {
         if (upgradeHammer != null) {
             TouchActions.tap(720, 570, delayTime = 500)
         } else {
-            val isSpeedUp = getStaticConfig(Schema.GLOBAL_SETTINGS.CREATE_GEM_BUILD.key) == "1"
-            if (isSpeedUp) {
+            if (creationSpeedupEnabled() && isGameAtFront()) {
                 TouchActions.tap(643, 556) // Use gem to speed up
             }
         }
@@ -76,8 +80,7 @@ suspend fun mainBaseTutorial(): Boolean {
     // Building logic with Gem speed-up check
     findMultiColors(schema = MyColors.TutorialBuildClick, increment = 1)?.let { point ->
         TouchActions.tap(point.x, point.y, delayTime = 500)
-        val isSpeedUp = getStaticConfig(Schema.GLOBAL_SETTINGS.CREATE_GEM_BUILD.key) == "1"
-        if (isSpeedUp) {
+        if (creationSpeedupEnabled() && isGameAtFront()) {
             TouchActions.tap(643, 556) // Use gem to speed up
         }
     }
@@ -128,8 +131,7 @@ suspend fun mainBaseTutorial(): Boolean {
     }
     findMultiColors(schema = MyColors.TutorialUpgradeTownHall, increment = 1)?.let {
         TouchActions.tap(it.x, it.y, delayTime = 500)
-        val isSpeedUp = getStaticConfig(Schema.GLOBAL_SETTINGS.CREATE_GEM_BUILD.key) == "1"
-        if (isSpeedUp) {
+        if (creationSpeedupEnabled() && isGameAtFront()) {
             TouchActions.tap(708, 549) // Use gem to speed up
         }
     }

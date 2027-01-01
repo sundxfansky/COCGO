@@ -13,6 +13,7 @@ import './style.css';
 import './compact.css';
 
 const LOCAL = isLocal();
+const LOCAL_SAVE_NOTICE = '设置已保存到此设备';
 const SURFACE = location.origin === 'https://appassets.androidplatform.net'
   ? new URLSearchParams(location.search).get('surface')
   : '';
@@ -119,7 +120,11 @@ function DeviceWorkspace({ device, token, active, localActions }) {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [active, token, device.id]);
   useEffect(() => { if (!dirty) return undefined; const warn = (event) => { event.preventDefault(); event.returnValue = ''; }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, [dirty]);
-  function edit(next) { if (current.current.metadata.readOnly || current.current.busy) return; setConfig(next); setDirty(true); revision.current++; }
+  function edit(next) {
+    if (current.current.metadata.readOnly || current.current.busy) return;
+    if (message === LOCAL_SAVE_NOTICE) setMessage('');
+    setConfig(next); setDirty(true); revision.current++;
+  }
   async function perform(action) { setBusy(true); setMessage(''); try { await action(); return true; } catch (error) { setMessage(error.message); return false; } finally { setBusy(false); } }
   async function save() {
     return perform(async () => {
@@ -133,7 +138,7 @@ function DeviceWorkspace({ device, token, active, localActions }) {
         setVersion(body.version); setConflict(null); revision.current++;
         fetchedVersion.current = body.version;
         if (LOCAL) setMetadata(body);
-        setMessage(LOCAL ? '设置已保存到此设备' : '配置已发布，设备将在下次检查时应用');
+        setMessage(LOCAL ? LOCAL_SAVE_NOTICE : '配置已发布，设备将在下次检查时应用');
       } catch (error) {
         if (error.status === 409) { const latest = await load(true); fetchedVersion.current = latest.version; setConflict(latest); }
         throw error;
@@ -170,8 +175,9 @@ function DeviceWorkspace({ device, token, active, localActions }) {
       {LOCAL && <span className="brand-mark" aria-hidden="true"><Icon name="sun" size={16}/></span>}
       <h1 title={deviceName}>{deviceName}</h1>
       {localActions?.countdown != null && <span className="local-countdown" title="触摸停止倒计时">{localActions.countdown} 秒后开始</span>}
+      {/* Keep feedback visible even when the full notice is above the scrolled area. */}
       {config && <span className={`settings-state${dirty ? ' is-dirty' : ''}`} role="status">
-        {readOnly ? '远端只读' : dirty ? '未保存' : LOCAL ? '本地' : Number(version) === 0 ? '待发布' : `v${version}`}
+        {readOnly ? '远端只读' : dirty ? '未保存' : LOCAL ? (message === LOCAL_SAVE_NOTICE ? '已保存' : '本地') : Number(version) === 0 ? '待发布' : `v${version}`}
       </span>}
       <button type="button" className="icon-button" disabled={busy} aria-label="刷新当前设备配置" title="刷新配置" onClick={refresh}><Icon name="refresh" size={16}/></button>
       {!readOnly && config && <button type="button" className="settings-save" disabled={saveDisabled} onClick={save}>{busy ? (LOCAL ? '保存中' : '发布中') : LOCAL ? '保存' : '发布'}</button>}

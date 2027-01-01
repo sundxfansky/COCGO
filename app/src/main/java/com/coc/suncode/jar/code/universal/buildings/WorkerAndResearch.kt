@@ -1,6 +1,5 @@
 package com.coc.suncode.jar.code.universal.buildings
 
-import android.graphics.Point
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
@@ -11,6 +10,12 @@ import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
 import com.coc.suncode.jar.code.universal.enterMainScreen
+import com.coc.suncode.jar.code.universal.villageScreen
+import com.coc.suncode.jar.code.universal.VillageScreen
+import com.coc.suncode.jar.code.universal.panelBase
+import com.coc.suncode.jar.code.universal.smalltools.isGameAtFront
+import com.coc.suncode.core.util.touchactions.TouchActions
+import kotlinx.coroutines.delay
 import com.coc.suncode.jar.code.universal.recognizer.TextRecognizer
 
 /**
@@ -22,19 +27,90 @@ enum class BaseType {
     Builder, Main
 }
 
+internal enum class PanelAccess { READY, CLASSIC, STOP }
+
 /**
  * Unified worker and research detection logic for both Main Base and Builder Base.
  * Dispatches on [BaseType] to handle base-specific differences (color schemas, goblin checks, messages).
  */
 object WorkerAndResearch {
+    // The old crop included the icon above the slash. "1/1" then became "171" on the CN client.
+    // Require a real separator: a number alone or a reversed fraction must never imply an idle lab.
+    internal fun parseLabCounter(text: String): WorkerInfo? {
+        val value = text.filterNot { it.isWhitespace() }.replace('／', '/')
+            .replace('O', '0').replace('o', '0').replace('I', '1').replace('l', '1')
+        return when (value) {
+            "0/1" -> WorkerInfo(0, 1)
+            "1/1" -> WorkerInfo(1, 1)
+            else -> null
+        }
+    }
+
+    internal suspend fun readLabCounter(
+        read: suspend (Int, Int, Int, Int) -> String
+    ): WorkerInfo? = parseLabCounter(read(1204, 544, 1256, 569))
+        ?: parseLabCounter(read(1199, 543, 1259, 569))
+
+    // A shared hammer or a stale frame from a different village cannot identify the requested world.
+    private suspend fun currentVillage(baseType: BaseType): ScreenCaptureManager.CaptureResult? {
+        val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return null
+        val scene = villageScreen(frame)
+        if (scene.base != baseType) {
+            ShowMessage.record("VillageCheck stage=counter expected=$baseType screen=$scene action=skip")
+            return null
+        }
+        return frame
+    }
+
     // Detect the current layout first so legacy global accounts can still use the top bar.
-    suspend fun findUpgradeEntry(baseType: BaseType): Point? {
+    internal suspend fun openBuildings(baseType: BaseType): Boolean {
+        when (openSidePanel(baseType, VillageScreen.BUILDINGS)) {
+            PanelAccess.READY -> return true
+            PanelAccess.STOP -> return false
+            PanelAccess.CLASSIC -> Unit
+        }
+        val frame = currentVillage(baseType) ?: return false
         val oldIcons = when (baseType) {
             BaseType.Main -> MyColors.MainBaseWorkerSchemas
             BaseType.Builder -> MyColors.BuilderBaseWorkerSchemas
         }
-        val icons = listOf(if (baseType == BaseType.Main) MyColors.MainBaseBuildingUpgradeEntryGlobal else MyColors.NewBuilderBaseWorker) + oldIcons
-        return findMultiColorsUntil(schemas = icons, duration = 1000)
+        val worker = oldIcons.firstNotNullOfOrNull { findMultiColors(it, byteBuffer = frame, increment = 1) } ?: return false
+        if (!isGameAtFront()) return false
+        TouchActions.tap(worker.x, worker.y, delayTime = 500)
+        // Classic OCR independently confirms the list before a row can be used.
+        return isGameAtFront()
+    }
+
+    // The two villages share the hammer. The highlighted tab geometry identifies which panel opened.
+    internal suspend fun openSidePanel(baseType: BaseType, requested: VillageScreen): PanelAccess {
+        require(requested == VillageScreen.BUILDINGS || requested == VillageScreen.RESEARCH)
+        val home = currentVillage(baseType) ?: return PanelAccess.STOP
+        if (findMultiColors(MyColors.MainBaseBuildingUpgradeEntryGlobal, byteBuffer = home, increment = 1) == null) {
+            val marker = if (baseType == BaseType.Main) MyColors.MainBaseWorker6 else MyColors.NewBuilderBaseWorker
+            return if (findMultiColors(marker, byteBuffer = home, increment = 1) != null) PanelAccess.STOP else PanelAccess.CLASSIC
+        }
+        if (!isGameAtFront()) return PanelAccess.STOP
+        TouchActions.tap(1200, 619, isJitter = false, delayTime = 500)
+        suspend fun confirmedTab(): VillageScreen? {
+            if (!isGameAtFront()) return null
+            val f = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return null
+            val tab = villageScreen(f)
+            return tab.takeIf { it.panel && panelBase(f) == baseType }
+        }
+        val initial = confirmedTab() ?: return PanelAccess.STOP
+        if (initial != requested) {
+            val x = when {
+                requested == VillageScreen.BUILDINGS -> 973
+                baseType == BaseType.Main -> 1062
+                else -> 1192
+            }
+            if (confirmedTab() != initial || !isGameAtFront()) return PanelAccess.STOP
+            TouchActions.tap(x, 681, isJitter = false, delayTime = 500)
+        }
+        delay(150)
+        val result = confirmedTab()
+        ShowMessage.record("VillageCheck stage=panel base=$baseType initial=$initial target=$requested result=$result")
+        return if (result == requested) PanelAccess.READY else PanelAccess.STOP
     }
 
 
@@ -45,8 +121,9 @@ object WorkerAndResearch {
     suspend fun detectWorkerNumber(baseType: BaseType): WorkerInfo {
         // Must double-check to wait for a little bit, otherwise the detection will fail.
         if (!enterMainScreen(true)) return WorkerInfo(0, 0)
+        val frame = currentVillage(baseType) ?: return WorkerInfo(0, 0)
         val icon = if (baseType == BaseType.Main) MyColors.MainBaseWorker6 else MyColors.NewBuilderBaseWorker
-        if (findMultiColors(icon, increment = 1) != null) return detectBottomWorkers(baseType)
+        if (findMultiColors(icon, byteBuffer = frame, increment = 1) != null) return detectBottomWorkers(baseType, frame)
         // The regular counter does not include the goblin worker.
         if (baseType == BaseType.Main && listOf(MyColors.GoblinWorker, MyColors.GoblinWorker2).any { findMultiColors(it) != null }) {
             return WorkerInfo(0, 6)
@@ -85,19 +162,21 @@ object WorkerAndResearch {
         return WorkerInfo(0, 0)
     }
 
-    private suspend fun detectBottomWorkers(baseType: BaseType): WorkerInfo {
-        // The second counter in the two-column layout belongs to the laboratory.
-        if (baseType == BaseType.Main) {
-            val workers = parseWorkerInfo(TextRecognizer.recognizeSingleLine(1134, 541, 1194, 569))
-            if (workers.total > 0) return workers
-            // Retry the same column before considering a legacy single-counter layout.
-            val retry = parseWorkerInfo(TextRecognizer.recognizeSingleLine(1129, 541, 1194, 569))
-            if (retry.total > 0) return retry
+    private suspend fun detectBottomWorkers(baseType: BaseType, frame: ScreenCaptureManager.CaptureResult): WorkerInfo {
+        // Both villages show workers on the left and the lab on the right on the current layout.
+        val workers = parseWorkerInfo(TextRecognizer.readLine(frame, 1134, 541, 1194, 569))
+        if (workers.total > 0) return workers
+        val retry = parseWorkerInfo(TextRecognizer.readLine(frame, 1129, 541, 1194, 569))
+        if (retry.total > 0) return retry
+        if (findMultiColors(MyColors.MainBaseBuildingUpgradeEntryGlobal, byteBuffer = frame, increment = 1) != null) {
+            ShowMessage.record("VillageCheck stage=worker base=$baseType count=unknown action=skip")
+            return WorkerInfo(0, 0)
         }
-        val results = TextRecognizer.recognizeSingleLine(1186, 531, 1247, 572)
+        // The older layout has just one counter. Do not trust it if it looks like the lab.
+        val results = TextRecognizer.readLine(frame, 1186, 531, 1247, 572)
         val recognized = parseWorkerInfo(results)
         // A 0/1 or 1/1 in the right column may be the lab. Do not start a build on that evidence.
-        if (baseType == BaseType.Main && recognized.total == 1) return WorkerInfo(0, 0)
+        if (recognized.total == 1) return WorkerInfo(0, 0)
         if (recognized.total > 0) return recognized
 
         // The Builder Base counter may show a single available-worker digit.
@@ -121,9 +200,14 @@ object WorkerAndResearch {
             BaseType.Builder -> "Builder_Base_Research"; BaseType.Main -> "Main_Base_Research"
         }
 
-        if (baseType == BaseType.Main && findMultiColors(MyColors.MainBaseWorker6, increment = 1) != null) {
-            val lab = parseWorkerInfo(TextRecognizer.recognizeSingleLine(1199, 543, 1259, 569))
-            if (lab.total > 0) return lab.available > 0
+        val frame = currentVillage(baseType) ?: return false
+        val workerIcon = if (baseType == BaseType.Main) MyColors.MainBaseWorker6 else MyColors.NewBuilderBaseWorker
+        if (findMultiColors(workerIcon, byteBuffer = frame, increment = 1) != null) {
+            val lab = readLabCounter { l, t, r, b -> TextRecognizer.readLine(frame, l, t, r, b) }
+            ShowMessage.record("VillageCheck stage=research base=$baseType lab=" +
+                (lab?.let { "${it.available}/${it.total}" } ?: "unknown"))
+            // On the two-counter layout, never read the old top bar as a substitute for a missing lab.
+            return lab?.available == 1
         }
 
         // MainBase-only: goblin researcher pre-check
@@ -225,29 +309,11 @@ object WorkerAndResearch {
         val cleaned = text.replace(" ", "").replace("o", "0").replace("O", "0").replace("I", "1").replace("l", "1")
             .replace("Z", "2").replace("z", "2").replace("S", "5").replace("s", "5").replace("G", "6")
 
-        val match = Regex("""(\d+)/(\d+)""").find(cleaned)
-
-        if (match != null) {
-            var (availableStr, totalStr) = match.destructured
-
-            // Filter: If xx/xx, keep the last digit of the first part and the first digit of the second part
-            // For example: 12/53 -> 2/5, 1/22 -> 1/2
-            if (availableStr.length > 1) {
-                availableStr = availableStr.last().toString()
-            }
-            if (totalStr.length > 1) {
-                totalStr = totalStr.first().toString()
-            }
-
-            val available = availableStr.toInt()
-            val total = totalStr.toInt()
-
-            // Swap if available > total, since total must always be >= available
-            if (available > total) {
-                return WorkerInfo(total, available)
-            }
-            return WorkerInfo(available, total)
-        }
-        return WorkerInfo(0, 0)
+        // Refuse reversed fractions, large numbers and stray text instead of fabricating a free worker.
+        val match = Regex("""([0-9])/([1-9])""").matchEntire(cleaned.replace('／', '/').trim())
+            ?: return WorkerInfo(0, 0)
+        val available = match.groupValues[1].toInt()
+        val total = match.groupValues[2].toInt()
+        return if (available <= total) WorkerInfo(available, total) else WorkerInfo(0, 0)
     }
 }

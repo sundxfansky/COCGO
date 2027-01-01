@@ -11,6 +11,9 @@ import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.colorschema.colorpackage.mainbase.MainBaseResearchColors
 import com.coc.suncode.jar.code.universal.buildings.BaseType
 import com.coc.suncode.jar.code.universal.buildings.WorkerAndResearch
+import com.coc.suncode.jar.code.universal.buildings.PanelAccess
+import com.coc.suncode.jar.code.universal.buildings.inspectSideResearch
+import com.coc.suncode.jar.code.universal.VillageScreen
 import com.coc.suncode.jar.code.universal.clickRightBottom
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
@@ -52,6 +55,21 @@ val ResearchLevelColors: List<Pair<Int, List<ColorSchema>>> = listOf(
 
 suspend fun mainBaseResearch(): Boolean {
     if (getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.RESEARCH_SETTING.key) && WorkerAndResearch.detectResearch(BaseType.Main)) {
+        val ordered = orderedResearchColors().mapNotNull { it.name }.distinct()
+        if (ordered.isEmpty()) return true
+        when (WorkerAndResearch.openSidePanel(BaseType.Main, VillageScreen.RESEARCH)) {
+            PanelAccess.STOP -> return enterMainScreen()
+            PanelAccess.READY -> {
+                val offset = getConfigRuntime(MainBaseSettings.RESEARCH_LEVEL.key).toIntOrNull()
+                val row = inspectSideResearch(BaseType.Main, ordered) { item ->
+                    val max = MainBaseResearchMaxLevel.getMaxLevel(item.name)
+                    offset != null && offset >= 0 && max != null && item.level != null && item.level < max - offset
+                }
+                if (row != null) ShowMessage("识别到可研究的${row.name}，侧栏升级需手动确认")
+                return enterMainScreen()
+            }
+            PanelAccess.CLASSIC -> Unit
+        }
         val researchIcon = findMultiColorsUntil(schemas = listOf(MyColors.ResearchIcon, MyColors.ResearchIcon2), duration = 1000, increment = 1)
         if (researchIcon != null) {
             TouchActions.tap(researchIcon.x + 20, researchIcon.y, delayTime = 500)
@@ -71,16 +89,19 @@ suspend fun mainBaseResearch(): Boolean {
 
 private const val RESEARCH_PAGES = 8
 
-private suspend fun findAllResearchItems() {
+internal fun orderedResearchColors(): List<ColorSchema> {
     // Build a map from display name to setting def for filtering enabled items
     val displayNameToDef = MainBaseTroopsAndSpells.all.associateBy { it.displayName }
 
     // Filter research colors to only include enabled items, ordered by the configured research priority
-    val enabledResearchColors = MainBaseResearchColors.allResearchColors.mapNotNull { schema ->
+    return MainBaseResearchColors.allResearchColors.mapNotNull { schema ->
         val def = displayNameToDef[schema.name ?: return@mapNotNull null] ?: return@mapNotNull null
         if (getBooleanConfigRuntime(def.key)) schema to configuredPriority(def) else null
     }.sortedBy { it.second }.map { it.first }
+}
 
+private suspend fun findAllResearchItems() {
+    val enabledResearchColors = orderedResearchColors()
     if (enabledResearchColors.isEmpty()) {
         ShowMessage("账号${InGamesVars.currentAccountNumber}，没有启用的研究项目")
         return
@@ -123,7 +144,7 @@ private suspend fun findAllResearchItems() {
     repeat(RESEARCH_PAGES) {
         val screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
             ?: logAndRestart("findAllResearchItems: Screen Capture Failed.")
-        val result = findMultiColors(schema = best, byteBuffer = screenBuffer, increment = 1)
+        val result = findResearchable(best, screenBuffer)
         if (result != null) {
             startResearch(best, result.x, result.y)
             return

@@ -17,12 +17,12 @@ import com.coc.suncode.jar.code.mainbase.upgrade.mainBaseFindBuildButton
 import com.coc.suncode.jar.code.universal.buildings.ALL_BUILDINGS
 import com.coc.suncode.jar.code.universal.buildings.BaseType
 import com.coc.suncode.jar.code.universal.buildings.WorkerAndResearch
+import com.coc.suncode.jar.code.universal.buildings.workerCanBuild
 import com.coc.suncode.jar.code.universal.buildings.iterateBuilderBaseBuildingUpgradeList
 import com.coc.suncode.jar.code.universal.clickRightBottom
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
 import com.coc.suncode.jar.code.universal.enterMainScreen
 import com.coc.suncode.jar.code.universal.smalltools.getBooleanConfigRuntime
-import com.coc.suncode.jar.code.universal.smalltools.getConfigRuntime
 import com.coc.suncode.jar.ui.schema.Schema
 import kotlin.math.sqrt
 
@@ -42,9 +42,7 @@ suspend fun upgradeBuildings(currentBase: BaseType): Boolean {
     var isNewBuildingDetected = false
     clickRightBottom(1)
     if (checkContinueBuild(currentBase)) {
-        val worker = WorkerAndResearch.findUpgradeEntry(currentBase)
-        if (worker != null) {
-            TouchActions.tap(worker.x, worker.y, delayTime = 500)
+        if (WorkerAndResearch.openBuildings(currentBase)) {
             iterateBuilderBaseBuildingUpgradeList(onDetect = { result ->
                 val buildings = result.buildings
                 if (buildings.isEmpty()) {
@@ -93,7 +91,11 @@ suspend fun buildAllNewBuildings(currentBase: BaseType): Boolean {
         if (!checkContinueBuild(currentBase)) {
             break
         }
-        if (!buildOneNewBuildings(currentBase)) break
+        when (buildOneNewBuildings(currentBase)) {
+            PlacementStep.DONE -> break
+            PlacementStep.PAUSE -> return false
+            PlacementStep.PLACED -> Unit
+        }
         if (!enterMainScreen()) return false
     }
     return enterMainScreen()
@@ -114,14 +116,13 @@ suspend fun checkContinueBuild(currentBase: BaseType, isWallUpgrade: Boolean = f
     // 3. Evaluate the exit condition:
     // No workers available OR exactly one worker available while "Save Worker" config is enabled.
     // When isWallUpgrade is true, skip the save-worker check since the saved worker is reserved for walls.
-    val isNoWorkerAvailable = workerNumber.available == 0
-    val isSavingLastWorker = !isWallUpgrade && workerNumber.available == 1 && getBooleanConfigRuntime(configKey)
-    return !(isNoWorkerAvailable || isSavingLastWorker)
+    return workerCanBuild(workerNumber, getBooleanConfigRuntime(configKey), isWallUpgrade)
 }
 
-//For other functions, return false usually means fails to go back to main screen.
-//But for this function, false means no new buildings.
-private suspend fun buildOneNewBuildings(currentBase: BaseType): Boolean {
+// A prompt that could spend gems must never fall through to generic navigation or another placement.
+private enum class PlacementStep { PLACED, DONE, PAUSE }
+
+private suspend fun buildOneNewBuildings(currentBase: BaseType): PlacementStep {
     ShowMessage("准备建造新建筑")
     clickRightBottom(1)
     if (zoomOrNot) {
@@ -130,10 +131,10 @@ private suspend fun buildOneNewBuildings(currentBase: BaseType): Boolean {
         zoomOrNot = false
     }
     // 1. Identify the position of new buildings; return early if not found
-    if (!builderBaseFindNewBuildings(currentBase)) return false
+    if (!builderBaseFindNewBuildings(currentBase)) return PlacementStep.DONE
 
     // 2. Locate the shop arrow indicator
-    val shopArrow = findMultiColorsUntil(schemas = listOf(MyColors.InnerShopArrow), duration = 5000) ?: return false
+    val shopArrow = findMultiColorsUntil(schemas = listOf(MyColors.InnerShopArrow), duration = 5000) ?: return PlacementStep.DONE
 
     // 3. Determine building type (Wall vs. Others) before UI state changes
     val isWall = findMultiColorsUntil(schemas = listOf(MyColors.BuilderBaseWallInShop, MyColors.MainBaseWallInShop), duration = 100) != null
@@ -163,19 +164,11 @@ private suspend fun buildOneNewBuildings(currentBase: BaseType): Boolean {
                     ShowMessage("点击第 $i 次绿色按钮：${currentTick.x}, ${currentTick.y}")
                     if (i > 1) zoomOrNot = true
                     TouchActions.tap(currentTick.x, currentTick.y, delayTime = 500)
-                    if (currentBase == BaseType.Main && getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.INSTANT_UPGRADE.key)) {
-                        val gemCost = detectInstantBuildCost()
-                        val costThreshold = getConfigRuntime(Schema.MAIN_BASE_SETTINGS.INSTANT_UPGRADE_THRESHOLD.key).toIntOrNull()
-                            ?: logAndRestart("${Schema.MAIN_BASE_SETTINGS.INSTANT_UPGRADE_THRESHOLD.displayName} 必须是数字，请检查配置")
-                        ShowMessage("检测到的宝石消耗数量: $gemCost\n设置的宝石消耗限额: $costThreshold")
-                        if (gemCost != null && gemCost <= costThreshold) {
-                            val upgradeGemIcon = findMultiColorsUntil(
-                                schemas = listOf(MyColors.UpgradeGemIcon, MyColors.UpgradeGemIcon2, MyColors.UpgradeGemIcon3), duration = 500
-                            )
-                            if (upgradeGemIcon != null) {
-                                TouchActions.tap(upgradeGemIcon.x, upgradeGemIcon.y, delayTime = 500)
-                                TouchActions.tap(638, 456, delayTime = 500)
-                            }
+                    if (currentBase == BaseType.Main && buildLimit() != null) {
+                        when (tryInstantBuild()) {
+                            InstantResult.REVIEW -> return PlacementStep.PAUSE
+                            InstantResult.CONFIRMED -> break
+                            InstantResult.SKIP -> Unit
                         }
                     }
                 } else {
@@ -193,7 +186,7 @@ private suspend fun buildOneNewBuildings(currentBase: BaseType): Boolean {
             }
         }
         clickRightBottom(1)
-        return true
+        return PlacementStep.PLACED
     }
 
     // Recover from a stuck placement before the next upgrade attempt.
@@ -201,7 +194,7 @@ private suspend fun buildOneNewBuildings(currentBase: BaseType): Boolean {
     killGame()
     delayWithMultiplier(1000)
     runGame()
-    return false
+    return PlacementStep.DONE
 }
 
 private suspend fun tryToBatchBuildWalls(x: Int, y: Int, currentBase: BaseType) {

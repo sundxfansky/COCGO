@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { canApplySnapshot, copyProfiles, countAccounts, fetchChangedConfig, movePriority, normalizeConfig, settingValue, updateSetting, validateConfig } from './model.js';
+import { canApplySnapshot, copyProfiles, countAccounts, fetchChangedConfig, movePriority, normalizeConfig, profileFields, settingValue, updateSetting, validateConfig } from './model.js';
 
 const schema = JSON.parse(await readFile(new URL('./schema.json', import.meta.url), 'utf8'));
 const find = (key) => schema.modules.flatMap((module) => module.settings).find((setting) => setting.key === key);
+
+test('profile fields separate master switches, boolean preferences and numeric ranks', () => {
+  for (const module of schema.modules.filter((entry) => entry.scope === 'PROFILE')) {
+    const visible = profileFields(module);
+    assert.ok(visible.every(({ key }) => !['main_base_enabled', 'builder_base_enabled', 'no_builder_base'].includes(key)));
+    if (/_PRIORIT(?:Y|IES)$/.test(module.name)) assert.ok(visible.every(({ kind }) => kind === 'number'));
+  }
+  assert.equal(find('upgrade_equipments_strict_priority').kind, 'toggle');
+  assert.notEqual(find('play_ladder').displayName, find('play_tournament').displayName);
+});
 
 test('legacy shared profiles migrate from immutable source with account bindings and unknown data retained', () => {
   const input = { account_count: '2', account_config1: '2', account_config2: '1', gold_requirement_c1: '75', gold_requirement_c2: '120', no_builder_base_c2: '1', future_custom_key: 'kept', qq_authorization_slot2: '8' };

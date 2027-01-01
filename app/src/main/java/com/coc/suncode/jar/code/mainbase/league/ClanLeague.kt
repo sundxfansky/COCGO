@@ -6,6 +6,10 @@ import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.mainbase.others.mainBaseDeployTroops
 import com.coc.suncode.jar.code.universal.InGamesVars
+import com.coc.suncode.jar.code.universal.BattleAccess
+import com.coc.suncode.jar.code.universal.BattleRoute
+import com.coc.suncode.jar.code.universal.deployConfirmed
+import com.coc.suncode.jar.code.universal.sameBattleTarget
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
 import com.coc.suncode.jar.code.universal.enterMainScreen
@@ -34,12 +38,15 @@ suspend fun playClanLeague(): Boolean =
 
 private suspend fun clanLeagueAttack(): Boolean {
     if (!getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.PLAY_LEAGUE.key) || !isInClanLeaguePeriod()) return true
+    val gate = BattleAccess(BattleRoute.LEAGUE)
     val key = StorageKeys.withAccountNumber(StorageKeys.CLAN_LEAGUE_ATTACK, InGamesVars.currentAccountNumber)
     if (!checkMemoryFile(key, 720)) return true
+    if (!gate.present()) return false
     if (!openLeaguePage()) return enterMainScreen()
 
     val seasonPanel = listOf(MyColors.ClanLeagueSeasonInfo, MyColors.SmallBlueInfoIcon, MyColors.ClaimClanLeagueReward)
     repeat(3) {
+        if (!gate.present()) return false
         if (findMultiColors(MyColors.ClanLeagueGreenWarIcon, increment = 1) == null) {
             findMultiColorsUntil(schemas = seasonPanel, duration = 200, increment = 1)?.let {
                 TouchActions.tap(it.x, it.y, delayTime = 300)
@@ -51,32 +58,44 @@ private suspend fun clanLeagueAttack(): Boolean {
     }
 
     ShowMessage("已进入部落联赛，寻找可进攻的对手")
+    if (!gate.present()) return false
     TouchActions.tap(1220, 490)
+    if (!gate.present()) return false
     TouchActions.tap(760, 60)
     val position = detectLeaguePosition()
+    if (!gate.present()) return false
     resetOpponentList()
-    repeat((position ?: 1) - 1) { nextOpponent() }
+    repeat((position ?: 1) - 1) {
+        if (!gate.present()) return false
+        nextOpponent()
+    }
 
     var attack = findMultiColorsUntil(schemas = listOf(MyColors.ClanWarAttack, MyColors.ClanWarAttack2), duration = 600)
     if (attack == null) {
         // The corresponding opponent can be unavailable. Search the roster from the top.
+        if (!gate.present()) return false
         resetOpponentList()
         for (index in 1..30) {
+            if (!gate.present()) return false
             attack = findMultiColorsUntil(schemas = listOf(MyColors.ClanWarAttack, MyColors.ClanWarAttack2), duration = 200)
             if (attack != null || index == 30) break
             nextOpponent()
         }
     }
-    if (attack == null) return enterMainScreen()
-    TouchActions.tap(attack.x, attack.y)
-    TouchActions.tap(1080, 640)
-    TouchActions.tap(780, 440)
-    TouchActions.tap(1080, 640)
-    TouchActions.tap(755, 470)
+    val button = attack ?: return enterMainScreen()
+    if (!sameBattleTarget(button, gate::present) {
+            findMultiColorsUntil(schemas = listOf(MyColors.ClanWarAttack, MyColors.ClanWarAttack2), duration = 0)
+        }) return false
+    TouchActions.tap(button.x, button.y)
+    for ((x, y) in listOf(1080 to 640, 780 to 440, 1080 to 640, 755 to 470)) {
+        if (!gate.present()) return false
+        TouchActions.tap(x, y)
+    }
     findMultiColorsUntil(schemas = listOf(MyColors.EndBattle, MyColors.EndBattle2), duration = 30_000)
         ?: return enterMainScreen()
     ShowMessage("已进入部落联赛对战")
-    mainBaseDeployTroops()
+    if (!deployConfirmed(true, gate::enabled, gate::present, ::mainBaseDeployTroops)) return false
+    if (!gate.present()) return false
     writeMemory(key, (System.currentTimeMillis() / 60_000).toString())
     killGame()
     delayWithMultiplier(1000)

@@ -178,9 +178,7 @@ class UIWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner, View
                         WebSettingsSession(this@UIWindowService, loadjar.createWebSettingsController(), ::handleUIIClose)
                     } else null
                 }
-                LaunchedEffect(session, GlobalVars.isAutoRunEnabled, isActivityVisible) {
-                    if (!isActivityVisible) session?.runCountdown()
-                }
+                // This overlay can outlive its activity and must never inherit a boot countdown.
                 LaunchedEffect(AppStateManager.currentMode) {
                     if (AppStateManager.currentMode == AppMode.Run) closeMainUI()
                 }

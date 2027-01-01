@@ -45,7 +45,7 @@ suspend fun upgradeGearsAndPets(): Boolean {
     }
 }
 
-private suspend fun checkPets() {
+internal fun orderedEnabledPets(): List<Pair<SettingDef, ColorSchema>> {
     val petColorMap = listOf(
         MainBasePets.LASSI to MyColors.Lassi,
         MainBasePets.ELECTRO_OWL to MyColors.ElectroOwl,
@@ -62,9 +62,12 @@ private suspend fun checkPets() {
     )
 
     // Enabled pets ordered by the configured pet priority (lower rank upgrades first).
-    val enabledPets = petColorMap.filter { getBooleanConfigRuntime(it.first.key) }
+    return petColorMap.filter { getBooleanConfigRuntime(it.first.key) }
         .sortedBy { (pet, _) -> getConfigRuntime(priorityKey(pet)).toIntOrNull() ?: (MainBasePets.all.indexOf(pet) + 1) }
+}
 
+private suspend fun checkPets() {
+    val enabledPets = orderedEnabledPets()
     if (enabledPets.isEmpty()) {
         ShowMessage("账号${InGamesVars.currentAccountNumber}，没有启用的战宠")
         return

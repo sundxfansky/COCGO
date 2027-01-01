@@ -3,6 +3,20 @@ import assert from 'node:assert/strict'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import sharp from 'sharp'
+import { inputForeground } from './adb.mjs'
+
+test('input focus accepts only a unique default-display window and ignores stale requests', () => {
+  const header = "  FocusedApplications:\n    displayId=0, name='a123 fake.app/.Other'\n  FocusedWindows:\n"
+  const next = "\n  FocusRequests:\n    displayId=0, name='bcd com.coc.suncode/.MainActivity' result='OK'"
+  const main = "    displayId=0, name='bfa327 com.coc.suncode/androidx.activity.ComponentActivity'"
+  const second = "    displayId=2, name='bfa327 com.coc.suncode/.Other'"
+  assert.equal(inputForeground(header + main + next), 'com.coc.suncode')
+  assert.equal(inputForeground(header + second + next), null)
+  assert.equal(inputForeground(header + main + '\n' + main + next), null)
+  assert.equal(inputForeground(header + "    displayId=0, name='d4a51 AlertWindow'" + next), null)
+  assert.equal(inputForeground(header + "    displayId=0, name='ab5 other.app/.SomeActivity'" + next), 'other.app')
+  assert.equal(inputForeground('no dispatcher on this Android version'), undefined)
+})
 
 const cloud = { COCGO_API_URL: 'https://mock.test/api/v1/', COCGO_TOKEN: 'test-session', COCGO_ALLOW_CONTROL: '1' }
 
@@ -44,6 +58,14 @@ test('serial pinning, bounded logcat fallback and redaction', async t => {
   const legacy = await connect(t, { COCGO_SERIAL: 'legacy' })
   assert.deepEqual(result(await legacy.call('device_logs', { lines: 1 })), { serial: 'legacy', source: 'logcat', logs: 'two' })
   assert.ok((await legacy.call('device_logs', { source: 'host' })).isError)
+})
+
+test('village diagnostics have no raw fallback and reject unsupported views', async t => {
+  const { call } = await connect(t, { COCGO_SERIAL: 'phone' })
+  const filtered = result(await call('device_logs', { view: 'village', lines: 200 }))
+  assert.ok(Array.isArray(filtered.events))
+  assert.ok(!('logs' in filtered))
+  assert.ok((await call('device_logs', { view: 'unknown' })).isError)
 })
 
 test('MCP images decode, retain source coordinates and report changes and timeout', async t => {

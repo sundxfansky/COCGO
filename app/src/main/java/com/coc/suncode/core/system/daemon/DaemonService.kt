@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
-import com.coc.suncode.MainActivity
 import com.coc.suncode.core.data.websocket.ServerActions
 import com.coc.suncode.core.system.checkpermissions.RootShellProvider
 import com.coc.suncode.core.ui.floatingwindows.NotificationHelper
@@ -48,7 +47,7 @@ class DaemonService : Service() {
                 val autoStart = runCatching { actions.getValue("auto_start")?.toInt() }
                     .getOrNull() ?: 0
                 if (autoStart == 1) {
-                    val activityIntent = Intent(this@DaemonService, MainActivity::class.java)
+                    val activityIntent = Intent().setClassName(this@DaemonService, BOOT_SETTINGS_ENTRY)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(activityIntent)
                 }

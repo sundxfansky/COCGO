@@ -16,6 +16,21 @@ const adb = process.env.COCGO_ADB || sdkDirs.filter(Boolean).map(dir => join(dir
 const pinned = process.env.COCGO_SERIAL || process.env.ANDROID_SERIAL
 const { COCGO_TOKEN, ...childEnv } = process.env
 
+// The default display's actual focused window is authoritative. Ignore requests,
+// application records and all secondary displays. An ambiguous transition fails closed.
+export function inputForeground(text) {
+  const rows = text.split(/\r?\n/)
+  const start = rows.findIndex(row => /^\s*FocusedWindows:\s*$/.test(row))
+  if (start < 0) return undefined
+  const primary = []
+  for (const row of rows.slice(start + 1)) {
+    if (/^\s*[A-Za-z][^=]*:/.test(row)) break
+    if (!/^\s*displayId=0,/.test(row)) continue
+    primary.push(row.match(/^\s*displayId=0,\s*name='[0-9a-fA-F]+\s+([\w.]+)\/[\w.$]+'\s*$/)?.[1] ?? null)
+  }
+  return primary.length === 1 ? primary[0] : null
+}
+
 // Only fixed command templates reach the device shell. Never forward stderr or binary error output to MCP.
 async function run(args, signal) {
   try {
@@ -55,6 +70,11 @@ class Device {
   }
 
   async foreground() {
+    // Frequent DisplayContent dumps can crash the emulator's system_server. Read just
+    // the input dispatcher focus block. Older Android versions may not have this block.
+    const focus = await this.shell("dumpsys input | sed -n '/^  FocusedWindows:/,/^  [A-Za-z]/p'")
+    const owner = inputForeground(focus)
+    if (owner !== undefined) return owner
     const windows = await this.shell('dumpsys', 'window', 'displays')
     // screencap reads the default display, even when another display has focus.
     const displays = windows.split(/Display: mDisplayId=/)

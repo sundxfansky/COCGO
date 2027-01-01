@@ -48,9 +48,10 @@ object GlobalVars {
     // --- Compose-reactive fields (observed by UI for recomposition) ---
     // Keep the host/plugin ABI while the implementation executes actions inside this app.
     var serverActions by mutableStateOf<ServerActions?>(null)
-    var isAutoRunEnabled by mutableStateOf(true)
+    // Loading a settings screen is never a request to play.
+    var isAutoRunEnabled by mutableStateOf(false)
     var autoRunTimer by mutableIntStateOf(60)
-    var isPlaying = mutableStateOf(true)
+    var isPlaying = mutableStateOf(false)
 
     // --- Thread-safe map for concurrent access from UI and background threads ---
     val configStates: MutableMap<String, MutableState<String>> = ConcurrentHashMap()

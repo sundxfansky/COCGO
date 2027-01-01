@@ -12,6 +12,11 @@ export function countAccounts(config, schema) {
   return Number.isInteger(count) && count >= 1 && count <= 10000 ? count : Number(fallback);
 }
 
+// World switches live in the toolbar. The legacy inverse flag is only read during migration.
+export function profileFields(module) {
+  return module.settings.filter(({ key }) => !['main_base_enabled', 'builder_base_enabled', 'no_builder_base'].includes(key));
+}
+
 export function settingKey(setting, scope, account) {
   return scope === 'ACCOUNT' ? `${setting.key}${account}` : scope === 'PROFILE' ? `${setting.key}_c${account}` : setting.key;
 }

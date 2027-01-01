@@ -6,11 +6,13 @@ import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.util.basic.RunShell
 import com.coc.suncode.core.util.basic.ShowMessage
-import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
 import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.colorschema.VillageControls
 import com.coc.suncode.jar.code.universal.InGamesVars
+import com.coc.suncode.jar.code.universal.GameVersion
+import com.coc.suncode.jar.code.universal.hasIdleDialogBackground
+import com.coc.suncode.jar.code.universal.validVillageFrame
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.recognizer.TextRecognizer
 import com.coc.suncode.jar.ui.schema.Schema
@@ -32,65 +34,114 @@ internal suspend fun retryConnection(
     return true
 }
 
-internal suspend fun checkReconnections(onRetry: () -> Unit): Boolean {
-    // 1. Capture the screen and cast safely
+internal enum class ConnectionPrompt { NONE, IDLE, RETRY, TAKEOVER, UNCONFIRMED }
+internal enum class ConnectionAction { CONTINUE, RELOAD_IDLE, RETRY, RELOAD_ACCOUNT, COOLDOWN, WAIT }
 
-    checkPrivacy()
-
-    // 2. Define the schemas to check against
-    val homeSchemas = listOf(
-        MyColors.Reconnection, MyColors.ReconnectionOnCloudPhone, MyColors.RatingOnCloudPhone
-    )
-    val screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return true
-    // Network interruptions are distinct from another device taking over the account.
-    if (findMultiColors(VillageControls.darkDialog, byteBuffer = screenBuffer) != null &&
-        retryConnection(TextRecognizer.recognizeSingleLine(300, 438, 376, 476), ::isGameAtFront) { x, y ->
-            ShowMessage("连接中断，正在重试")
-            TouchActions.tap(x, y, delayTime = 1200)
-        }
-    ) {
-        onRetry()
-        return true
+// A reload label alone can belong to a session opened elsewhere. Require the inactivity text too.
+internal fun classifyConnection(title: String, body: String, label: String): ConnectionPrompt {
+    fun String.compact() = filterNot { it.isWhitespace() }
+    val heading = title.compact().trimEnd('?', '？')
+    val reason = body.compact()
+    val reload = label.compact() in setOf("重新载入游戏", "重新加载游戏")
+    val takeover = listOf("另一台设备", "其他设备", "其它设备", "另一部设备").any {
+        it in heading || it in reason
     }
-    // Inspect every variant; an unmatched pattern must not hide subsequent cloud-phone dialogs.
-    for (schema in homeSchemas) {
-        if (findMultiColors(byteBuffer = screenBuffer, schema = schema) != null) {
-            // Count white pixels in the confirmation area; skip this iteration if insufficient
-            val whiteCount = countWhitePixels(screenBuffer, 270, 230, 1010, 430)
-            if (whiteCount <= 100) {
-                continue
-            }
-            // Retrieve the configuration state for the specific account
-            val configKey = Schema.GLOBAL_SETTINGS.AFTER_KICK_OPTION.key
-            val action = GlobalVars.configStates[configKey]?.value?.toInt() ?: logAndRestart("Can not get $configKey")
-            // 4. Implement logic based on the action value
-            when (action) {
-                0 -> {
-                    // Action: Tap the "Reload" button
-                    TouchActions.tap(379, 458)
-                    TouchActions.tap(793, 459)//Rating Notification
-                    TouchActions.tap(338, 511)//Tutorial "Confirm" button
-                }
+    return when {
+        takeover -> ConnectionPrompt.TAKEOVER
+        reload && heading == "还在吗" && "太久" in reason && "操作" in reason -> ConnectionPrompt.IDLE
+        label.compact() == "重试" -> ConnectionPrompt.RETRY
+        else -> ConnectionPrompt.UNCONFIRMED
+    }
+}
 
-                1 -> {
-                    val setting = Schema.GLOBAL_SETTINGS.AFTER_KICK_COOLDOWN_MINUTES
-                    val minutes = getStaticConfig(setting.key).toIntOrNull()?.coerceAtLeast(0)
-                        ?: setting.defaultValue.toString().toInt()
-                    val account = InGamesVars.currentAccountNumber
-                    InGamesVars.accountCooldownTracker.startCooldown(account, minutes, SystemClock.elapsedRealtime())
-                    ShowMessage("账号 $account 被顶号，冷却 $minutes 分钟，准备切换其他账号")
-                    // The main loop skips this account until its deadline instead of pausing every account.
-                    return false
-                }
+internal fun connectionAction(prompt: ConnectionPrompt, option: String): ConnectionAction = when (prompt) {
+    ConnectionPrompt.NONE -> ConnectionAction.CONTINUE
+    ConnectionPrompt.IDLE -> ConnectionAction.RELOAD_IDLE
+    ConnectionPrompt.RETRY -> ConnectionAction.RETRY
+    ConnectionPrompt.UNCONFIRMED -> ConnectionAction.WAIT
+    ConnectionPrompt.TAKEOVER -> when (option) {
+        "0" -> ConnectionAction.RELOAD_ACCOUNT
+        "1" -> ConnectionAction.COOLDOWN
+        else -> ConnectionAction.WAIT
+    }
+}
 
-                2 -> {
-                    // Action: Wait/Idle
-                    delay(1000)
-                }
+internal suspend fun connectionPrompt(frame: ScreenCaptureManager.CaptureResult): ConnectionPrompt {
+    if (!validVillageFrame(frame)) return ConnectionPrompt.UNCONFIRMED
+    if (hasIdleDialogBackground(frame) ||
+        findMultiColors(VillageControls.darkDialog, byteBuffer = frame, increment = 1) != null) {
+        val title = TextRecognizer.readLine(frame, 298, 241, 452, 293)
+        val body = TextRecognizer.readLine(frame, 299, 315, 868, 362)
+        val label = TextRecognizer.readLine(frame, 299, 445, 478, 488)
+        val prompt = classifyConnection(title, body, label)
+        if (prompt != ConnectionPrompt.UNCONFIRMED) return prompt
+        // Short retry labels can be lost when recognized with the full reload button width.
+        return classifyConnection(title, body, TextRecognizer.readLine(frame, 300, 438, 376, 476))
+    }
+    val legacy = listOf(MyColors.Reconnection, MyColors.ReconnectionOnCloudPhone)
+    if (legacy.any { findMultiColors(byteBuffer = frame, schema = it) != null } &&
+        countWhitePixels(frame, 270, 230, 1010, 430) > 100) return ConnectionPrompt.TAKEOVER
+    return ConnectionPrompt.NONE
+}
+
+// Reject stale UI decisions and issue at most one gesture per confirmed interruption.
+internal suspend fun sendConnectionAction(
+    prompt: ConnectionPrompt, action: ConnectionAction,
+    stillVisible: suspend () -> Boolean, inGame: suspend () -> Boolean, tap: suspend (Int, Int) -> Unit
+): Boolean {
+    val point = when {
+        prompt == ConnectionPrompt.RETRY && action == ConnectionAction.RETRY -> 336 to 458
+        prompt == ConnectionPrompt.IDLE && action == ConnectionAction.RELOAD_IDLE -> 380 to 464
+        prompt == ConnectionPrompt.TAKEOVER && action == ConnectionAction.RELOAD_ACCOUNT -> 379 to 458
+        else -> return false
+    }
+    if (!stillVisible() || !inGame()) return false
+    tap(point.first, point.second)
+    return true
+}
+
+internal suspend fun checkReconnections(deadline: Long = Long.MAX_VALUE, onRetry: () -> Unit): Boolean {
+    val account = InGamesVars.currentAccountNumber
+    val switching = GlobalVars.isSwitchingAccount
+    fun active() = SystemClock.elapsedRealtime() < deadline && account == InGamesVars.currentAccountNumber &&
+        switching == GlobalVars.isSwitchingAccount && (switching || GlobalVars.isPlaying.value)
+    if (!active()) return false
+    // The privacy flow belongs to the global edition and never runs during a CN reconnect.
+    if (InGamesVars.currentGameVersion == GameVersion.GLOBAL) checkPrivacy()
+    val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
+        ?: return false
+    val prompt = connectionPrompt(frame)
+    if (!active()) return false
+    if (prompt == ConnectionPrompt.NONE) return true
+    val action = connectionAction(prompt, getStaticConfig(Schema.GLOBAL_SETTINGS.AFTER_KICK_OPTION.key))
+    ShowMessage.record("VillageCheck stage=connection prompt=$prompt action=$action")
+    when (action) {
+        ConnectionAction.COOLDOWN -> {
+            val setting = Schema.GLOBAL_SETTINGS.AFTER_KICK_COOLDOWN_MINUTES
+            val minutes = getStaticConfig(setting.key).toIntOrNull()?.coerceAtLeast(0)
+                ?: setting.defaultValue.toString().toInt()
+            InGamesVars.accountCooldownTracker.startCooldown(account, minutes, SystemClock.elapsedRealtime())
+            ShowMessage("账号 $account 被顶号，冷却 $minutes 分钟，准备切换其他账号")
+            return false
+        }
+        ConnectionAction.WAIT -> delay(1000)
+        ConnectionAction.CONTINUE -> return true
+        else -> {
+            val tapped = sendConnectionAction(prompt, action, {
+                val current = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
+                current != null && connectionPrompt(current) == prompt
+            }, {
+                isGameAtFront() && active() &&
+                    connectionAction(prompt, getStaticConfig(Schema.GLOBAL_SETTINGS.AFTER_KICK_OPTION.key)) == action
+            }) { x, y ->
+                TouchActions.tap(x, y, isJitter = false, delayTime = 1200)
             }
-            return true
+            ShowMessage.record("VillageCheck stage=connection prompt=$prompt tapped=$tapped")
+            if (!tapped) delay(300)
         }
     }
+    // Suppress all popup and tutorial gestures on the previous screen, also while waiting.
+    onRetry()
     return true
 }
 

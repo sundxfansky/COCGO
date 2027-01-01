@@ -68,8 +68,10 @@ fun CheckRootScreen() {
             check(GlobalVars.pluginUI != null && GlobalVars.isConfigLoaded) { "插件或配置加载失败，请重试" }
             AppStateManager.setMode(AppMode.Main)
             GlobalVars.isPlaying.value = false
-            GlobalVars.isAutoRunEnabled = true
-            GlobalVars.autoRunTimer = 60
+            // Recheck the saved preference without rearming after a touch, retry or manual launch.
+            if (!activity.bootCountdownAllowed || retry != 0 || GlobalVars.serverActions?.getValue("auto_start") != "1") {
+                GlobalVars.isAutoRunEnabled = false
+            }
             GlobalVars.updateWindowPosition = false
             QqAuthorizationManager.revealSettings()
             activity.restartCloudSync()

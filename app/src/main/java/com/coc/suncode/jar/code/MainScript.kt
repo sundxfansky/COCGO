@@ -10,11 +10,10 @@ import com.coc.suncode.jar.code.builderbase.playBuilderBase
 import com.coc.suncode.jar.code.mainbase.playMainBase
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.InGamesVars
-import com.coc.suncode.jar.code.universal.smalltools.StorageKeys
+import com.coc.suncode.jar.code.universal.smalltools.progressStart
+import com.coc.suncode.jar.code.universal.smalltools.storeProgress
 import com.coc.suncode.jar.code.universal.smalltools.exportGameJson
 import com.coc.suncode.jar.code.universal.smalltools.getConfigOrStop
-import com.coc.suncode.jar.code.universal.smalltools.readMemory
-import com.coc.suncode.jar.code.universal.smalltools.writeMemory
 import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
 import com.coc.suncode.jar.ui.schema.Schema
 import kotlinx.coroutines.CompletableDeferred
@@ -53,9 +52,7 @@ suspend fun runMainScript() {
         1
     }
 
-    val startAccount = readMemory(StorageKeys.ACCOUNT_NUMBER).toIntOrNull() ?: accountStart
-    // Reset startAccount to accountStart if it is out of range (e.g. account count was reduced)
-    val safeStartAccount = if (startAccount !in accountStart..accountTotal) accountStart else startAccount
+    val safeStartAccount = progressStart(accountStart..accountTotal)
 
     // 2. Find the first enabled account starting from the saved position, wrapping around
     val initialSearchOrder = (safeStartAccount..accountTotal) + (accountStart until safeStartAccount)
@@ -105,13 +102,20 @@ suspend fun runMainScript() {
             if (!exportGameJson(afterSwitch = switched)) return@stepBlock
 
             if (!playBuilderBase()) {
-                ShowMessage("夜世界对战完成，准备进入主世界")
+                ShowMessage("夜世界流程中断，已跳过本轮剩余步骤")
                 return@stepBlock
             }
+            if (!GlobalVars.isPlaying.value) return@stepBlock
             if (!playMainBase()) {
-                ShowMessage("主世界对战完成，准备切换账号")
+                ShowMessage("主世界流程中断，已跳过本轮剩余步骤")
                 return@stepBlock
             }
+        }
+        // Never rotate accounts after an explicit pause or a battle encountered outside the attack step.
+        if (!GlobalVars.isPlaying.value) {
+            waitForPlay()
+            if (!GlobalVars.isPlaying.value) return
+            continue
         }
         // Circularly search for the next enabled account, wrapping back to currentAccountNumber (inclusive)
         // Emit hot update signal at safe point, throttled to once every 2-3 hours randomly
@@ -127,7 +131,7 @@ suspend fun runMainScript() {
 
         val previousAccount = InGamesVars.currentGameVersion to InGamesVars.currentAccountNumber
         InGamesVars.currentAccountNumber = nextAccount
-        writeMemory(StorageKeys.ACCOUNT_NUMBER, nextAccount.toString())
+        if (!storeProgress(nextAccount)) ShowMessage.record("AccountCheck stage=checkpoint result=failed")
         // In batch-create mode, force GLOBAL version for all accounts
         InGamesVars.currentGameVersion = if (isBatchCreate) {
             GameVersion.GLOBAL

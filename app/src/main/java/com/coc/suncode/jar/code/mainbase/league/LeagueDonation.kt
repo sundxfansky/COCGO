@@ -94,7 +94,9 @@ private suspend fun shouldSkipMember(): Boolean {
     return false
 }
 
-private suspend fun donateToLeagueMember() {
+internal fun configuredLeagueDonations(): List<Triple<String, ColorSchema, Int>> {
+    if (!getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.ENABLED.key) ||
+        !getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.PLAY_LEAGUE_DONATION.key)) return emptyList()
     val troopList = MainBaseClanWarColors.leagueDonatableTroopList
 
     // Read all 3 troop configs: (troopIndex, count)
@@ -105,7 +107,7 @@ private suspend fun donateToLeagueMember() {
     )
 
 
-    val activeDonations = configs.mapNotNull { (troopKey, countKey) ->
+    return configs.mapNotNull { (troopKey, countKey) ->
         val configTroopIndex = getConfigRuntime(troopKey).toIntOrNull() ?: 0
         val count = (getConfigRuntime(countKey).toIntOrNull() ?: 0).coerceIn(0, 60)
         ShowMessage.record("联赛捐兵配置: configTroopIndex=$configTroopIndex, count=$count")
@@ -130,6 +132,10 @@ private suspend fun donateToLeagueMember() {
         Triple(troopName, schema, count)
     }
 
+}
+
+private suspend fun donateToLeagueMember() {
+    val activeDonations = configuredLeagueDonations()
     if (activeDonations.isEmpty()) {
         ShowMessage("未配置任何有效捐兵")
         return

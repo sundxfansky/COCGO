@@ -57,6 +57,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Only the private boot service can request a countdown. Launcher intents always open the editor. -->
+        <activity-alias
+            android:name=".BootSettingsEntry"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
         <!-- Activity results belong to the host, even when authorization is requested by a hot-loaded plugin. -->
         <activity
             android:name=".core.qq.QqAuthorizationActivity"

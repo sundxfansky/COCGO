@@ -10,12 +10,14 @@ import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.mainbase.others.zoomSmallMainBase
 import com.coc.suncode.jar.code.mainbase.upgrade.mainBaseFindBuildButton
 import com.coc.suncode.jar.code.universal.buildings.iterateBuilderBaseBuildingUpgradeList
-import com.coc.suncode.jar.code.universal.buildings.walls.calculateResourcesPercentage
+import com.coc.suncode.jar.code.universal.buildings.walls.readResourceLevels
+import com.coc.suncode.jar.code.universal.buildings.wallThresholdKey
+import com.coc.suncode.jar.code.universal.buildings.wallsWithinBudget
 import com.coc.suncode.jar.code.universal.clickRightBottom
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
 import com.coc.suncode.jar.code.universal.enterMainScreen
-import com.coc.suncode.jar.code.universal.recognizer.recognizeResources
+import com.coc.suncode.jar.code.universal.recognizer.recognizeResourcesOrNull
 import com.coc.suncode.jar.code.universal.recognizer.recognizeUpgradeResources
 import com.coc.suncode.jar.code.universal.smalltools.getBooleanConfigRuntime
 import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
@@ -84,22 +86,21 @@ suspend fun upgradeAllExistingBuildings(buildings: List<String>, currentBase: Ba
     )
     val orderedList = if (skipOrdering) buildings else getOrderedList(buildings, currentBase)
     for (building in orderedList) {
+        if (building == "亡灵王子") {
+            ShowMessage.record("VillageCheck stage=hero reason=unverified_slot action=skip")
+            continue
+        }
         val maxAttempts = if (building in uniqueBuildings) 1 else 6
 
         for (attempt in 1..maxAttempts) {
             // Ensure UI state is clean at the start of each iteration
             clickRightBottom(1)
 
-            // Locate the worker icon
-            val worker = WorkerAndResearch.findUpgradeEntry(currentBase)
-
             // Pre-condition check: if it cannot continue building or worker not found, skip to next
             // Pass skipOrdering as isWallUpgrade so the saved worker is available for wall upgrades
-            if (!checkContinueBuild(currentBase, isWallUpgrade = skipOrdering) || worker == null) {
+            if (!checkContinueBuild(currentBase, isWallUpgrade = skipOrdering) || !WorkerAndResearch.openBuildings(currentBase)) {
                 return if (enterMainScreen()) UpgradeResult.Success else UpgradeResult.Failure
             }
-
-            TouchActions.tap(worker.x, worker.y, delayTime = 500)
 
             // Locate the specific building in the UI
             if (skipOrdering) {
@@ -157,8 +158,6 @@ private suspend fun upgradeWalls(currentBase: BaseType, wallType: WallType): Loo
         WallType.Elixir -> "圣水"
     }
     ShowMessage("刷墙类型：$wallTypeName")
-    TouchActions.tap(1230, 40, delayTime = 500)//Tap gold bar
-    TouchActions.tap(1230, 40, delayTime = 500)//Close distractions
     val isBatchUpgrade = if (currentBase == BaseType.Main) {
         getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.BATCH_WALL_UPGRADE_SETTINGS.key)
     } else {
@@ -185,8 +184,12 @@ private suspend fun upgradeWalls(currentBase: BaseType, wallType: WallType): Loo
             return LoopAction.ReturnStop
         }
     }
-    val resources = recognizeResources()
-    val currentResourcePercentage = calculateResourcesPercentage(currentBase)
+    val resources = recognizeResourcesOrNull() ?: return LoopAction.ReturnStop
+    val currentResourcePercentage = readResourceLevels(currentBase) ?: return LoopAction.ReturnStop
+    val setting = wallThresholdKey(currentBase)
+    val thresholds = getConfigRuntime(setting.key).toIntOrNull()?.coerceAtLeast(25) ?: return LoopAction.ReturnStop
+    val currentPercent = if (wallType == WallType.Gold) currentResourcePercentage.gold else currentResourcePercentage.elixir
+    if (currentPercent <= thresholds) return LoopAction.ReturnStop
     TouchActions.tap(hammer.x, hammer.y, delayTime = 500)
     // Check for resource availability immediately after clicking upgrade
     if (findMultiColors(schema = if (currentBase == BaseType.Main) MyColors.MainBaseInsufficientResources else MyColors.BuilderBaseInsufficientResources) != null) {
@@ -195,22 +198,17 @@ private suspend fun upgradeWalls(currentBase: BaseType, wallType: WallType): Loo
     }
     if (isBatchUpgrade) {
         if ((wallType == WallType.Gold && resources.gold < 10000) || (wallType == WallType.Elixir && resources.elixir < 10000)) {
-            // Insufficient resources for batch upgrade, show detected values and fall back to normal upgrade
-            ShowMessage("批量刷墙资源不足（金币: ${resources.gold}, 圣水: ${resources.elixir}），回退到普通刷墙")
-            TouchActions.tap(980, 635, delayTime = 500)
-            return LoopAction.Proceed
+            ShowMessage("批量刷墙资源不足，已停止")
+            return LoopAction.ReturnStop
         } else {
             val wallCost = recognizeUpgradeResources(currentBase)
-            val thresholds = 25.coerceAtLeast(
-                getConfigRuntime(Schema.MAIN_BASE_SETTINGS.UPGRADE_WALL_THRESHOLD.key).toIntOrNull() ?: logAndRestart("${Schema.MAIN_BASE_SETTINGS.UPGRADE_WALL_THRESHOLD.displayName} 必须是数字，请检查配置")
-            )
             // Calculate how many walls we can upgrade while keeping resources above the threshold
             val currentResource = if (wallType == WallType.Gold) resources.gold else resources.elixir
-            val currentPercent = if (wallType == WallType.Gold) currentResourcePercentage.gold else currentResourcePercentage.elixir
-            val fullResource = if (currentPercent > 0) currentResource / (currentPercent / 100.0) else 0.0
-            val targetResource = fullResource * (thresholds / 100.0)
-            val usableResource = currentResource - targetResource
-            val upgradableNumber = if (wallCost > 0) kotlin.math.ceil(usableResource / wallCost).toInt().coerceAtLeast(0) else 0
+            val upgradableNumber = wallsWithinBudget(currentResource, currentPercent, thresholds, wallCost)
+            if (upgradableNumber == 0) {
+                ShowMessage("无法确认城墙单价或预算不足，停止本轮刷墙")
+                return LoopAction.ReturnStop
+            }
             ShowMessage("升级单个城墙花费：$wallCost\n当前资源数量：${currentResource}，当前资源百分比：${currentPercent}\n可升级数量：$upgradableNumber")
             TouchActions.tap(1130, 54, delayTime = 500)
             val upgradeCrossMark = findMultiColorsUntil(schemas = listOf(MyColors.UpgradeWallCrossMark), duration = 1000)
@@ -228,14 +226,17 @@ private suspend fun upgradeWalls(currentBase: BaseType, wallType: WallType): Loo
                 val upgradeGreenCrossMark = findMultiColors(schema = greenCrossMarkSchema)
                 if (upgradeGreenCrossMark != null) {
                     repeat(upgradableNumber - 1) {
-                        TouchActions.tap(upgradeGreenCrossMark.x, upgradeGreenCrossMark.y, delayTime = 50)
+                        val plus = findMultiColors(greenCrossMarkSchema, increment = 1) ?: return LoopAction.ReturnStop
+                        if (findMultiColors(MyColors.CancelUpgradeWall, increment = 1) != null) return LoopAction.ReturnStop
+                        TouchActions.tap(plus.x, plus.y, delayTime = 100)
                     }
                     val cancelButton = findMultiColorsUntil(schemas = listOf(MyColors.CancelUpgradeWall), duration = 500)
                     if (cancelButton != null) {//Sometimes, when clicking the green button, the buttons will change, and may wrongly click upgrade button.
                         //So, we need to check it and cancel the upgrade.
                         TouchActions.tap(cancelButton.x, cancelButton.y, delayTime = 500)
+                        return LoopAction.ReturnStop
                     }
-                }
+                } else if (upgradableNumber > 1) return LoopAction.ReturnStop
 
                 // Rescope both hammer schemas to match the elixir search direction when needed (same pattern as line 153-155)
                 val doubleHammerSchema = ColorSchema.rescope(
@@ -257,6 +258,7 @@ private suspend fun upgradeWalls(currentBase: BaseType, wallType: WallType): Loo
                     return LoopAction.Proceed
                 }
             }
+            return LoopAction.ReturnStop
         }
     } else {
         if (currentBase == BaseType.Main) TouchActions.tap(980, 635, delayTime = 500)
@@ -273,6 +275,7 @@ private suspend fun upgradeHero(building: String): LoopAction {
         // Base area for 野蛮人之王: x1=55, y1=500, x2=240, y2=530
         // Each subsequent hero shifts by 228 on x-axis
         val heroIndex = listOf("野蛮人之王", "弓箭女皇", "大守护者", "飞盾战神").indexOf(building)
+        if (heroIndex < 0) return LoopAction.Break
         ShowMessage("升级英雄：$building，序号$heroIndex")
         val x1 = 55 + heroIndex * 228
         val x2 = 240 + heroIndex * 228
@@ -367,7 +370,7 @@ private suspend fun findSpecificBuilding(buildingName: String, excludeNewBuildin
 }
 
 
-private fun getOrderedList(buildings: List<String>, baseType: BaseType): List<String> {
+internal fun getOrderedList(buildings: List<String>, baseType: BaseType): List<String> {
     val enabledBuildingNames = when (baseType) {
         BaseType.Main -> MainBaseBuildings.all.filter {
             getBooleanConfigRuntime(it.key)

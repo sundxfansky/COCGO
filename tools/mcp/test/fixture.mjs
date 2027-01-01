@@ -18,6 +18,11 @@ function adb(args) {
   const [, serial, ...rest] = args
   const cmd = rest.join(' ')
   if (cmd === 'shell pidof -s com.coc.suncode || true') return '435'
+  if (cmd.startsWith('shell dumpsys input | sed ')) {
+    if (serial === 'private') return ''
+    const pkg = serial === 'moving' && frames ? 'other.app' : host
+    return "  FocusedWindows:\n    displayId=1, name='512 com.coc.suncode/.Other'\n    displayId=0, name='abc " + pkg + "/.MainActivity'\n  FocusRequests:"
+  }
   if (cmd === 'shell dumpsys window displays') {
     const pkg = serial === 'private' || (serial === 'moving' && frames) ? 'other.app' : host
     return 'Display: mDisplayId=1\nmCurrentFocus=Window{123 u0 com.coc.suncode/.Other}\nDisplay: mDisplayId=0\nmCurrentFocus=Window{123 u0 ' + pkg + '/.MainActivity}'

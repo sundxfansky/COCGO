@@ -75,6 +75,9 @@ svg { vertical-align: middle; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; row-gap: 22px; }
 .field { min-width: 0; }
 .field-label { display: flex; align-items: flex-start; gap: 6px; min-height: 21px; margin-bottom: 8px; }
+.field-label:has(.runtime-badge) { flex-wrap: wrap; min-width: 0; row-gap: 3px; }
+.runtime-badge { display: inline-block; flex: none; vertical-align: middle; padding: 1px 5px; border: 1px solid #e9cc97; border-radius: 5px; background: #fff6e3; color: #82460c; font-size: 10px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
+.priority-name .runtime-badge { margin-inline-start: 5px; }
 .field-label label { font-size: 12px; color: #69758d; font-weight: 400; line-height: 1.65; overflow-wrap: anywhere; }
 .field-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 55px; padding: 10px 0; border-bottom: 1px solid #f0f1f6; }
 .field-toggle .field-label { margin: 0; min-height: 0; }

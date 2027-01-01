@@ -22,6 +22,7 @@ object Schema {
     }
 
     fun getDisplayName(fullKey: String): String {
+        keyToDisplayName[fullKey]?.let { return it }
         // Strip profile suffix (_c1, _c2, ...)
         var baseKey = fullKey.replace(Regex("_c\\d+$"), "")
         // Strip account suffix (trailing digits if no _c)
@@ -35,6 +36,7 @@ object Schema {
     // Missing defaults indicate a schema/config mismatch, so restart after logging the error.
     // Applies the same suffix-stripping logic as getDisplayName.
     fun getDefaultValue(fullKey: String): String {
+        keyToDefaultValue[fullKey]?.let { return it }
         // Strip profile suffix (_c1, _c2, ...)
         var baseKey = fullKey.replace(Regex("_c\\d+$"), "")
         // Strip account suffix (trailing digits if no _c)

@@ -75,6 +75,7 @@ const numeric = new Set(['account_count', 'config_count', 'create_start_id', 'cr
 const textFields = new Set(['cn_path', 'global_path', 'data_content', 'clan_tag', 'clan_name', 'clan_join_message',
   'device_remark', 'remark', 'create_prefix', 'email']);
 const help = {
+  play_ladder: '当前版本使用下方的「排位对战」开关。此项只用于保留旧配置。',
   export_game_json: '每个账号每天导出一次，文件保存在设备的 sunFiles/exports 目录。',
   account_count: '每个账号拥有独立的主世界和夜世界配置。减少数量不会删除已保存的其他账号配置。',
   delay_multiplier: '低性能设备建议 1.5–2.5；数值越大，操作之间等待越长。',
@@ -91,8 +92,10 @@ const help = {
 
 const modules = [...read('SchemaRegistry.kt').matchAll(/ConfigModule\(\s*"(\w+)"\s*,\s*Scope\.(\w+)\s*,\s*Schema\.(\w+)\.all\s*\)/g)].map((match) => ({
   name: match[1], scope: match[2], settings: settingsFor(aliases[match[3]]).map(({ numericLiteral, ...field }) => {
+    // A boolean preference can also end in "_priority". Only ranking modules store positions.
+    const ranking = /_PRIORIT(?:Y|IES)$/.test(match[1]);
     const kind = options[field.key] ? 'select' : field.key === 'password' ? 'password'
-      : field.key.endsWith('_priority') || numeric.has(field.key) ? 'number'
+      : ranking || numeric.has(field.key) ? 'number'
         : numericLiteral && ['0', '1'].includes(field.defaultValue) ? 'toggle'
           : !textFields.has(field.key) && /^\d+(\.\d+)?$/.test(field.defaultValue) ? 'number' : 'text';
     return { ...field, kind, ...(options[field.key] ? { options: options[field.key] } : {}), ...(help[field.key] ? { help: help[field.key] } : {}) };

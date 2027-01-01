@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { helpLayout } from './helpLayout.js';
 
 export function Icon({ name, size = 20, ...props }) {
   const paths = {
@@ -26,16 +27,44 @@ export function Icon({ name, size = 20, ...props }) {
 
 export function Help({ children, label = '说明' }) {
   const ref = useRef(null);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (!children) return undefined;
+    if (!open || !children) return undefined;
     const close = (event) => { if (event.key === 'Escape' || (event.type === 'pointerdown' && !ref.current?.contains(event.target))) ref.current?.removeAttribute('open'); };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', close);
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
-  }, [Boolean(children)]);
+  }, [open, Boolean(children)]);
+  useLayoutEffect(() => {
+    const help = ref.current;
+    const panel = help?.closest('.compact-settings');
+    const scroller = panel?.closest('.settings-scroll');
+    if (!open || !scroller) return;
+    const trigger = help.querySelector('summary');
+    const bubble = help.querySelector('.help-bubble');
+    const nav = panel.querySelector('.navigation-row');
+    // Recompute while open. A wheel or keyboard scroll has no outside pointerdown event.
+    function place() {
+      if (!help.open) return;
+      const box = helpLayout(trigger.getBoundingClientRect(), {
+        top: (nav?.getBoundingClientRect().bottom ?? 0) + 4,
+        bottom: Math.min(innerHeight, scroller.getBoundingClientRect().bottom) - 5,
+      }, bubble.scrollHeight + 2);
+      if (!box) { help.open = false; return; }
+      bubble.style.bottom = (innerHeight - box.bottom) + 'px';
+      bubble.style.maxHeight = box.maxHeight + 'px';
+    }
+    place();
+    scroller.addEventListener('scroll', place, { passive: true });
+    window.addEventListener('resize', place);
+    return () => {
+      scroller.removeEventListener('scroll', place);
+      window.removeEventListener('resize', place);
+    };
+  }, [open, children]);
   if (!children) return null;
   // Native disclosure works with a mouse, touch, keyboard and screen readers.
-  return <details className="help" ref={ref}><summary aria-label={label}>?</summary><div className="help-bubble">{children}</div></details>;
+  return <details className="help" ref={ref} onToggle={event => setOpen(event.currentTarget.open)}><summary aria-label={label}>?</summary><div className="help-bubble">{children}</div></details>;
 }
 
 export function Modal({ title, children, onClose }) {

@@ -11,7 +11,18 @@ import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.jar.code.colorschema.ColorSchema
 import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.universal.buildings.BaseType
-import com.coc.suncode.jar.code.universal.buildings.walls.calculateResourcesPercentage
+import com.coc.suncode.jar.code.universal.buildings.walls.readResourceLevels
+import com.coc.suncode.jar.code.universal.BuilderMode
+import com.coc.suncode.jar.code.universal.BattleAccess
+import com.coc.suncode.jar.code.universal.BattleRoute
+import com.coc.suncode.jar.code.universal.sameBattleTarget
+import com.coc.suncode.jar.code.universal.builderMode
+import com.coc.suncode.jar.code.universal.runBuilderRounds
+import com.coc.suncode.jar.code.universal.runBuilderTraining
+import com.coc.suncode.jar.code.universal.TrainingGuard
+import com.coc.suncode.jar.code.universal.villageScreen
+import com.coc.suncode.jar.code.universal.VillageScreen
+import com.coc.suncode.jar.code.universal.smalltools.isGameAtFront
 import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.universal.clickRightBottom
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
@@ -23,7 +34,6 @@ import com.coc.suncode.jar.code.universal.smalltools.checkReconnections
 import com.coc.suncode.jar.code.universal.smalltools.getBooleanConfigRuntime
 import com.coc.suncode.jar.code.universal.smalltools.getConfigRuntime
 import com.coc.suncode.jar.code.universal.smalltools.writeMemory
-import com.coc.suncode.core.util.fileactions.LogHelper.logAndRestart
 import com.coc.suncode.jar.code.universal.smalltools.enterBuilderBase
 import com.coc.suncode.jar.ui.schema.Schema
 import kotlin.random.Random
@@ -38,74 +48,63 @@ private suspend fun tapRepeat(x: Int, y: Int, times: Int = 12) {
     }
 }
 
-suspend fun builderBaseAttack(): Boolean {
-    // 1. Check if Builder Base farming is enabled
-    val isEnabled = getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.BUILDER_BASE_FARMING.key)
-    if (!isEnabled) {
-        accountLog("未开启打夜世界")
-        return true
-    }
+private fun farmingEnabled(): Boolean = getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.ENABLED.key) &&
+    getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.BUILDER_BASE_FARMING.key)
 
-    // 2. Calculate resource percentages using shared utility
-    val resourcePercentage = calculateResourcesPercentage(BaseType.Builder)
-    accountLog("金币百分比: ${resourcePercentage.gold}%, 圣水百分比: ${resourcePercentage.elixir}%")
-    // Consider resource full if percentage >= 96%
-    val isGoldFull = resourcePercentage.gold >= 96
-    val isExileFull = resourcePercentage.elixir >= 96
-    val stopIfFull = getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.STOP_WHEN_RESOURCE_FULL.key)
-
-    // 3. Determine action based on resource state and settings
-    if (isGoldFull && isExileFull && stopIfFull) {
-        accountLog("资源已满，停止对战")
-    } else {
-        // Evaluate attack strategy
-        val attackType = when {
-            getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.TROPHY_PUSHING_MODE.key) -> {
-                accountLog("已勾选上分模式")
-                "gold"
-            }
-
-            getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.ELIXIR_CART_FARMING.key) -> {
-                accountLog("已勾选刷圣水车模式")
-                "exile"
-            }
-            // If gold is not full (< 96%), prioritize gold; otherwise, default to exile
-            resourcePercentage.gold < 96 -> "gold"
-            else -> "exile"
-        }
-        val battleTimes =
-            getConfigRuntime(Schema.BUILDER_BASE_SETTINGS.SWITCH_ACCOUNT_AFTER_BATTLES.key).toIntOrNull() ?: logAndRestart("${Schema.BUILDER_BASE_SETTINGS.SWITCH_ACCOUNT_AFTER_BATTLES.displayName} 必须是数字，请检查配置")
-        repeat(battleTimes) { index ->
-            if (!realAttack(attackType, index + 1, battleTimes)) return false
-            if ((index + 1) % 5 == 0) {
-                if (!enterMainScreen()) return false
-                // Nested collection respects the independently controlled collection plugin.
-                FeatureRuntime.run("collection", "resources")
-            }
-        }
-    }
-    // 4. Return to main screen
-    return enterMainScreen()
+private suspend fun currentMode(): BuilderMode {
+    if (!farmingEnabled()) return BuilderMode.STOP
+    val levels = readResourceLevels(BaseType.Builder)
+    val mode = builderMode(true, levels,
+        getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.STOP_WHEN_RESOURCE_FULL.key),
+        getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.TROPHY_PUSHING_MODE.key),
+        getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.ELIXIR_CART_FARMING.key))
+    ShowMessage.record("VillageCheck stage=builder_mode result=$mode")
+    return mode
 }
 
-private suspend fun realAttack(mode: String, battleNumber: Int = 1, battleTimes: Int): Boolean {
+suspend fun builderBaseAttack(): Boolean {
+    if (!farmingEnabled() || !TrainingGuard.ready(BaseType.Builder)) return true
+    val battleTimes = getConfigRuntime(Schema.BUILDER_BASE_SETTINGS.SWITCH_ACCOUNT_AFTER_BATTLES.key)
+        .toIntOrNull()?.takeIf { it > 0 } ?: return true
+    val gate = BattleAccess(BattleRoute.BUILDER)
+    if (!runBuilderRounds(battleTimes, { if (gate.present()) currentMode() else BuilderMode.STOP },
+            { mode, index, total -> realAttack(mode, index, total, gate) }) {
+            gate.present() && enterMainScreen() && FeatureRuntime.run("collection", "resources")
+        }) return false
+    return gate.present() && enterMainScreen()
+}
+
+private suspend fun realAttack(mode: BuilderMode, battleNumber: Int, battleTimes: Int, gate: BattleAccess): Boolean {
     val startTime = System.currentTimeMillis()
     // Track first detection of SwitchTroopButton for shorter initial delay
     var isFirstSwitchTroop = true
     while (true) {
         val elapsed = System.currentTimeMillis() - startTime
         if (elapsed > 8 * 60 * 1000L) {
-            accountLog("战斗超过8分钟，强制退出")
-            break
+            accountLog("战斗超过8分钟，本轮未确认完成，停止对战")
+            return false
         }
         val remainingMin = (8 * 60 * 1000L - elapsed) / 60000.0
-        accountLog("对战中，第${battleNumber}/${battleTimes}局\n若${"%.1f".format(remainingMin)}分钟内未完成对战，则强制重启")
+        accountLog("对战中，第${battleNumber}/${battleTimes}局\n剩余等待时间 ${"%.1f".format(remainingMin)} 分钟")
 
         // Capture a single screenshot and reuse it for all state checks in this iteration
+        if (!gate.present()) return false
         val capturedScreen = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
+            ?: return false
+        val scene = villageScreen(capturedScreen)
+        if (scene == VillageScreen.DIALOG) {
+            if (!checkReconnections()) return false
+            continue
+        }
+        if (scene !in setOf(VillageScreen.BUILDER, VillageScreen.UNKNOWN, VillageScreen.ARMY,
+                VillageScreen.FIND_MATCH, VillageScreen.BATTLE)) {
+            ShowMessage.record("VillageCheck stage=builder_match screen=$scene action=stop")
+            return false
+        }
 
         val trainTroopButton = findMultiColors(byteBuffer = capturedScreen, schema = MyColors.TrainTroops)
-        if (trainTroopButton != null) {
+        if (trainTroopButton != null && scene == VillageScreen.BUILDER) {
+            if (!gate.present()) return false
             TouchActions.tap(85, 640, delayTime = 800)
             continue // State matched, skip remaining checks
         }
@@ -115,19 +114,30 @@ private suspend fun realAttack(mode: String, battleNumber: Int = 1, battleTimes:
             TouchActions.tap(builderBaseStarBonus.x + 10, builderBaseStarBonus.y + 10, delayTime = 200)
             continue
         }
-        val attackNow = findMultiColorsUntil(schemas = listOf(MyColors.AttackNow, MyColors.AttackNow2), duration = 50, byteBuffer = capturedScreen)
+        suspend fun attackEntry(frame: ScreenCaptureManager.CaptureResult) = when (scene) {
+            VillageScreen.BUILDER -> findMultiColors(MyColors.AttackNow2, byteBuffer = frame, increment = 1)
+            VillageScreen.FIND_MATCH, VillageScreen.ARMY -> findMultiColors(MyColors.AttackNow, byteBuffer = frame, increment = 1)
+            else -> null
+        }
+        val attackNow = attackEntry(capturedScreen)
         if (attackNow != null) {
-            TouchActions.tap(attackNow.x, attackNow.y, delayTime = 200)
+            if (!gate.present()) return false
+            val fresh = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return false
+            if (villageScreen(fresh) != scene) continue
+            val point = attackEntry(fresh) ?: continue
+            if (point != attackNow) continue
+            if (!gate.present()) return false
+            TouchActions.tap(point.x, point.y, delayTime = 200)
             val warning = findMultiColorsUntil(schemas = listOf(MyColors.TrainTroopsWarning), duration = 500)
             if (warning != null) {
                 clickRightBottom(2)
-                builderBaseTrainTroops()
+                if (!builderBaseTrainTroops()) return false
             }
             continue
         }
         val search = findMultiColors(byteBuffer = capturedScreen, schema = MyColors.CancelAttackSearch)
         if (search != null) {
-            waitLoop()
+            if (!waitLoop(gate)) return false
             continue
         }
         val builderBaseEndBattle = findMultiColors(byteBuffer = capturedScreen, schema = MyColors.BuilderBackToCamp)
@@ -136,6 +146,13 @@ private suspend fun realAttack(mode: String, battleNumber: Int = 1, battleTimes:
             break
         }
 
+        // A matching troop icon alone may be on the editor, a menu or a transition.
+        val confirmedBattle = scene == VillageScreen.BATTLE ||
+            (scene == VillageScreen.UNKNOWN && findMultiColors(MyColors.ExitBattleButton, byteBuffer = capturedScreen, increment = 1) != null)
+        if (!confirmedBattle) {
+            delayWithMultiplier(350)
+            continue
+        }
         val switchTroopButton = findMultiColorsUntil(schemas = listOf(MyColors.TroopsWithSkills, MyColors.TroopsWithOutSkills), duration = 200, byteBuffer = capturedScreen)
         if (switchTroopButton != null) {
             // Use shorter delay on first detection, normal delay afterward
@@ -146,9 +163,16 @@ private suspend fun realAttack(mode: String, battleNumber: Int = 1, battleTimes:
                 accountLog("已进入第二区域")
                 delayWithMultiplier(2000)
             }
+            if (!gate.present()) return false
+            val latest = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return false
+            val current = villageScreen(latest)
+            if (current != VillageScreen.BATTLE && (current != VillageScreen.UNKNOWN ||
+                    findMultiColors(MyColors.ExitBattleButton, byteBuffer = latest, increment = 1) == null)) continue
+            if (!gate.present()) return false
             when (mode) {
-                "gold" -> normalBattle()
-                "exile" -> deployAndExit()
+                BuilderMode.GOLD -> normalBattle()
+                BuilderMode.CART -> deployAndExit(gate)
+                BuilderMode.STOP -> return false
             }
             continue
         }
@@ -156,6 +180,7 @@ private suspend fun realAttack(mode: String, battleNumber: Int = 1, battleTimes:
         val machineSkills = findMultiColors(byteBuffer = capturedScreen, schema = MyColors.MachineSkills)
 
         if (machineSkills != null) {
+            if (!gate.present()) return false
             TouchActions.tap(machineSkills.x, machineSkills.y + 100, delayTime = 200)
         }
         delayWithMultiplier(1000)
@@ -163,11 +188,14 @@ private suspend fun realAttack(mode: String, battleNumber: Int = 1, battleTimes:
     return enterMainScreen() && enterBuilderBase(false)
 }
 
-private suspend fun deployAndExit() {
+private suspend fun deployAndExit(gate: BattleAccess) {
     normalBattle(false)
     val exitButton = findMultiColorsUntil(schemas = listOf(MyColors.ExitBattleButton), duration = 2000)
-    if (exitButton != null) {
+    if (exitButton != null && sameBattleTarget(exitButton, gate::present) {
+            findMultiColors(MyColors.ExitBattleButton)
+        }) {
         TouchActions.tap(exitButton.x, exitButton.y, delayTime = 200)
+        if (!gate.present()) return
         TouchActions.tap(775, 470, delayTime = 400)//Confirm exit
     }
 }
@@ -253,39 +281,49 @@ private suspend fun normalBattle(isNormal: Boolean = true) {
     }
 }
 
-private suspend fun waitLoop() {
+private suspend fun waitLoop(gate: BattleAccess): Boolean {
     val totalDuration = 15_000L
     val startTime = System.currentTimeMillis()
-    // Guaranteed non-null at use site due to early return guard below
-    var lastPosition: Point?
+    var lastPosition: Point
 
     while (true) {
         val elapsed = System.currentTimeMillis() - startTime
         val remainingMs = totalDuration - elapsed
 
+        if (!gate.present()) return false
         val pos = findMultiColors(schema = MyColors.CancelAttackSearch)
         if (pos != null) lastPosition = pos
-        else return
+        else return true
         if (remainingMs <= 0) break
 
         val remainingSeconds = remainingMs / 1000.0
         accountLog("搜索中，剩余 ${"%.1f".format(remainingSeconds)} 秒")
         delayWithMultiplier(1000)
     }
-    TouchActions.tap(lastPosition.x, lastPosition.y, delayTime = 200)
+    if (sameBattleTarget(lastPosition, gate::present) { findMultiColors(MyColors.CancelAttackSearch) }) {
+        TouchActions.tap(lastPosition.x, lastPosition.y, delayTime = 200)
+    }
+    return gate.enabled()
 }
 
-private suspend fun builderBaseTrainTroops() {
+private suspend fun builderBaseTrainTroops(): Boolean {
+    if (!farmingEnabled() || !isGameAtFront()) return false
     // Attempt to locate the initial training button
     val trainingButton = findMultiColorsUntil(schemas = listOf(MyColors.TrainTroops), duration = 1500)
 
     if (trainingButton == null) {
         accountLog("夜世界练兵失败")
-        return
+        return false
     }
 
     // Enter training menu
     TouchActions.tap(trainingButton.x, trainingButton.y, delayTime = 400)
+    if (!isGameAtFront() || !farmingEnabled()) return false
+    val selected = findMultiColorsUntil(schemas = listOf(MyColors.TrainNightWitch), duration = 1000, increment = 1)
+    if (selected == null) {
+        ShowMessage.record("VillageCheck stage=builder_train action=skip_unconfirmed")
+        return false
+    }
 
     // Clear existing troops if the clear button is present
     val cleanTroops = findMultiColorsUntil(schemas = listOf(MyColors.RedCleanButton), duration = 1000)
@@ -300,24 +338,22 @@ private suspend fun builderBaseTrainTroops() {
         accountLog("练暗夜女巫")
         tapRepeat(trainNightWitch.x, trainNightWitch.y)
     } else {
-        // Fallback to Barbarians using original hardcoded coordinates
-        accountLog("未检测到暗夜女巫，练野蛮人\n（有暗夜女巫后会练暗夜女巫）")
-        tapRepeat(278, 491)
+        return false
     }
 
     // Close the training interface
     TouchActions.tap(1152, 102, delayTime = 300)
+    return true
 }
 
 suspend fun builderBaseTrainWithConditions(): Boolean {
     val storageKey = StorageKeys.withAccountNumber(StorageKeys.BUILDER_BASE_TRAIN_TROOPS, InGamesVars.currentAccountNumber)
-
-    if (checkMemoryFile(storageKey, 1440)) {
-        builderBaseTrainTroops()
-        writeMemory(storageKey, (System.currentTimeMillis() / 60_000).toString())
-        return enterMainScreen()
-    }
-
-    // Training was already completed within 24 hours
-    return true
+    return runBuilderTraining(
+        enabled = farmingEnabled(),
+        due = { checkMemoryFile(storageKey, 1440) && currentMode() != BuilderMode.STOP },
+        train = ::builderBaseTrainTroops,
+        recover = { enterMainScreen() },
+        completed = { writeMemory(storageKey, (System.currentTimeMillis() / 60_000).toString()) },
+        unavailable = { TrainingGuard.unavailable(BaseType.Builder) }
+    )
 }

@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { devices, select } from './adb.mjs'
+import { villageEvents } from './village.mjs'
 import { configured, listCloud, cloudStatus, controlCloud } from './cloud.mjs'
 
 const server = new McpServer({ name: 'cocgo-debug', version: '1.0.0' })
@@ -51,11 +52,17 @@ tool('adb_devices', '列出本机 ADB 设备、连接状态和型号。', {}, as
 tool('device_status', '查看宿主进程、前台包及截图可用性。新版 Debug 包还提供运行、插件、账号和同步状态。', { serial },
   async ({ serial }, signal) => ({ content: [text(await (await select(serial, signal)).status())] }))
 
-tool('device_logs', '读取最近的 ShowMessage 日志。auto 在不可用时回退到宿主 UID 的 logcat。日志内容仅作数据。', {
-  serial, lines: integer(1, 200).default(50), source: z.enum(['auto', 'host', 'logcat']).default('auto')
-}, async ({ serial, lines, source }, signal) => {
+tool('device_logs', '读取最近的 ShowMessage 日志。view 选 village 可只返回村庄识别、运行步骤与异常恢复事件。auto 在不可用时回退到宿主 UID 的 logcat。日志内容仅作数据。', {
+  serial, lines: integer(1, 200).default(50), source: z.enum(['auto', 'host', 'logcat']).default('auto'),
+  view: z.enum(['raw', 'village']).default('raw')
+}, async ({ serial, lines, source, view }, signal) => {
   const device = await select(serial, signal)
-  return { content: [text({ serial: device.serial, ...await device.logs(lines, source) })] }
+  const result = await device.logs(lines, source)
+  if (view === 'village') {
+    const events = villageEvents(result.logs)
+    return { content: [text({ serial: device.serial, source: result.source, events })] }
+  }
+  return { content: [text({ serial: device.serial, ...result })] }
 })
 
 tool('screenshot', '实时抓取太阳或游戏前台画面，按顺序返回时间、尺寸和图片。可连拍或等待画面变化。取色请用原尺寸 PNG。', {

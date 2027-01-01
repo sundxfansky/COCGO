@@ -55,7 +55,8 @@ object MainBaseSettings {
     val STOP_BATTLE_WHEN_NO_STAR =
         SettingDef("stop_battle_when_no_star", "无胜利之星后停止对战", 0, "MAIN_BASE_SETTINGS")
     val RESTART_GAME = SettingDef("restart_game", "部署后重启游戏", 1, "MAIN_BASE_SETTINGS")
-    val PLAY_LADDER = SettingDef("play_ladder", "排位对战", 0, "MAIN_BASE_SETTINGS")
+    // Kept for legacy profiles. Only PLAY_TOURNAMENT is used by the current battle flow.
+    val PLAY_LADDER = SettingDef("play_ladder", "排位对战（旧版，仅保留设置）", 0, "MAIN_BASE_SETTINGS")
     val CHANGE_BASE = SettingDef("change_base", "切换阵型", 1, "MAIN_BASE_SETTINGS")
     val WAIT_FOR_BATTLE = SettingDef("wait_for_battle", "等待对战", 0, "MAIN_BASE_SETTINGS")
     val SPEED_UP_BATTLE = SettingDef("speed_up_battle", "对战中自动开启4倍速", 0, "MAIN_BASE_SETTINGS")

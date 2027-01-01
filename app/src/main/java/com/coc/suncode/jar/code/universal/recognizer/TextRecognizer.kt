@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import androidx.core.graphics.createBitmap
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import com.coc.suncode.jar.code.universal.ocr.PpOcrEngine
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -20,6 +21,46 @@ data class RecognizedText(
 )
 
 object TextRecognizer {
+
+    // Read a region of the very same RGBA frame that supplied the match, including padded rows.
+    internal suspend fun readLine(
+        frame: ScreenCaptureManager.CaptureResult, left: Int, top: Int, right: Int, bottom: Int
+    ): String = onFrame(frame, left, top, right, bottom, "") { PpOcrEngine.recognizeText(it).text }
+
+    internal suspend fun readLines(
+        frame: ScreenCaptureManager.CaptureResult, left: Int, top: Int, right: Int, bottom: Int
+    ): List<RecognizedText> = onFrame(frame, left, top, right, bottom, emptyList()) { recognizeTextSync(it) }
+
+    internal suspend fun <T> onFrame(
+        frame: ScreenCaptureManager.CaptureResult, left: Int, top: Int, right: Int, bottom: Int,
+        unavailable: T, read: suspend (Bitmap) -> T
+    ): T = withContext(Dispatchers.IO) {
+        if (left < 0 || top < 0 || right > frame.width || bottom > frame.height || left >= right ||
+            top >= bottom || frame.pixelStride != 4 || frame.rowStride < frame.width * 4L ||
+            (bottom - 1L) * frame.rowStride + right * 4L > frame.buffer.limit()) return@withContext unavailable
+        val bitmap = createBitmap(right - left, bottom - top)
+        try {
+            val src = frame.buffer.duplicate()
+            val region = ByteBuffer.allocate(bitmap.byteCount)
+            for (y in top until bottom) {
+                val offset = y * frame.rowStride + left * 4
+                src.limit(offset + (right - left) * 4).position(offset)
+                region.position((y - top) * bitmap.rowBytes)
+                region.put(src)
+            }
+            region.rewind()
+            bitmap.copyPixelsFromBuffer(region)
+            ScreenCaptureManager.getContext()?.let { PpOcrEngine.initialize(it) }
+            read(bitmap)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ShowMessage.record("Frame OCR unavailable", throwable = e)
+            unavailable
+        } finally {
+            bitmap.recycle()
+        }
+    }
 
     /** Reads a known single-line counter without running text detection. */
     suspend fun recognizeSingleLine(left: Int, top: Int, right: Int, bottom: Int): String {

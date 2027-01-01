@@ -7,9 +7,7 @@ import com.coc.suncode.jar.code.universal.buildings.BaseType
 import com.coc.suncode.jar.code.universal.buildings.iterateBuilderBaseBuildingUpgradeList
 
 suspend fun builderBaseFindNewBuildings(currentBase: BaseType): Boolean {
-    val worker = WorkerAndResearch.findUpgradeEntry(currentBase)
-    if (worker != null) {
-        TouchActions.tap(worker.x, worker.y, delayTime = 500)
+    if (WorkerAndResearch.openBuildings(currentBase)) {
         var found = false
         iterateBuilderBaseBuildingUpgradeList(onDetect = { result ->
             val buildings = result.buildings

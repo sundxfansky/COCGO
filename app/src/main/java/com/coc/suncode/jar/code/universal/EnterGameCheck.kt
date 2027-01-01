@@ -16,6 +16,8 @@ import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.smalltools.checkReconnections
+import com.coc.suncode.jar.code.universal.smalltools.getStaticConfig
+import com.coc.suncode.jar.code.universal.buildings.BaseType
 import com.coc.suncode.jar.code.universal.smalltools.getBooleanConfigRuntime
 import com.coc.suncode.jar.code.universal.smalltools.isGameAtFront
 import com.coc.suncode.jar.code.universal.smalltools.killGame
@@ -34,6 +36,12 @@ suspend fun enterMainScreen(isDoubleCheck: Boolean = false): Boolean =
 
 internal suspend fun awaitSwitchedGame(): Boolean = awaitMainScreen(isDoubleCheck = true, recoverGame = false)
 
+internal fun pauseUnexpectedBattle() {
+    GlobalVars.isAutoRunEnabled = false
+    GlobalVars.isPlaying.value = false
+    ShowMessage("村庄导航时检测到进行中的战斗，已暂停，请在返回村庄后继续", isChecking = false)
+}
+
 private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean): Boolean {
     // 1. Initialize the start time
     var startTime = SystemClock.elapsedRealtime()
@@ -42,8 +50,6 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
     val timeoutSeconds = GlobalVars.configStates["enter_game_timer"]?.value?.toIntOrNull() ?: logAndRestart("enter main game error, can not get game timer")
     val timeoutMillis = timeoutSeconds * 1000L
     var mainBaseTutorialElements = 0
-    // Counter to throttle clickRightBottom to roughly every 5 seconds
-    var clickRightBottomCounter = 20
     // Counts consecutive passes where we're neither on the home page nor matched/tapped
     // any known popup schema, i.e. an unrecognized screen is blocking progress.
     var stuckPasses = 0
@@ -88,7 +94,7 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
                 }
             }
             var retried = false
-            if (!checkReconnections { retried = true }) return false
+            if (!checkReconnections(startTime + timeoutMillis) { retried = true }) return false
             if (retried) continue
             // Foreground and image checks can outlast the deadline. Never tap after expiry.
             val remaining = timeoutMillis - (SystemClock.elapsedRealtime() - startTime)
@@ -97,7 +103,7 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
             val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
                 ?: logAndRestart("failed to take screenshot at close advertisement")
             // Rotation can briefly return a portrait settings frame after the game gains focus.
-            if (frame.width < frame.height) {
+            if (!validVillageFrame(frame)) {
                 delay(200)
                 continue
             }
@@ -105,21 +111,36 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
                 if (!updateAndReset()) return false
                 continue
             }
-            val matchedAdOrPopup = closeAdvertisements(frame)
-
-            // Click right bottom roughly every 5 seconds
-            if (clickRightBottomCounter++ >= 4 && SystemClock.elapsedRealtime() - startTime < timeoutMillis) {
-                clickRightBottom(5)
-                clickRightBottomCounter = 0
+            // A page transition invalidates old coordinates. Never pulse a fixed corner on unknown screens.
+            val overlay = villageOverlay(frame)
+            if (overlay == VillageScreen.BATTLE) {
+                ShowMessage.record("VillageCheck stage=entry screen=BATTLE action=stop")
+                pauseUnexpectedBattle()
+                return false
+            }
+            if (overlay == VillageScreen.DIALOG || overlay == VillageScreen.PANEL || overlay == VillageScreen.LOADING ||
+                (overlay?.settingsWindow == true && !hasSettingsClose(frame)) || !isGameAtFront() ||
+                SystemClock.elapsedRealtime() - startTime >= timeoutMillis) {
+                delay(350)
+                continue
+            }
+            val screen = overlay ?: if (hasHomeMarkers(frame)) continue else VillageScreen.UNKNOWN
+            val popup = entryCandidate(frame, screen)
+            when (popup?.let { dispatchPopup(it, startTime + timeoutMillis) } ?: PopupResult.NONE) {
+                PopupResult.PAUSE -> return false
+                PopupResult.HANDLED -> { stuckPasses = 0; delay(300); continue }
+                PopupResult.CHANGED -> { delay(250); continue }
+                PopupResult.NONE -> if (screen != VillageScreen.UNKNOWN) { delay(350); continue }
             }
 
+            if (!isGameAtFront() || SystemClock.elapsedRealtime() - startTime >= timeoutMillis) continue
             val inTutorial = AllTutorials.checkIsInTutorial(mainBaseTutorialElements)
             if (inTutorial) mainBaseTutorialElements++
 
             // Diagnose unrecognized screens: not home, nothing matched/tapped, not a known
             // tutorial step. Logging every few passes (not every pass) avoids spamming while
             // still surfacing a screen no current schema covers, e.g. a new reward/dialog page.
-            if (!matchedAdOrPopup && !inTutorial) {
+            if (!inTutorial) {
                 stuckPasses++
                 if (stuckPasses % 5 == 0) {
                     ShowMessage.record("账号${InGamesVars.currentAccountNumber}，连续${stuckPasses}次未识别到主界面或已知弹窗，当前画面可能未被任何颜色方案覆盖")
@@ -135,7 +156,11 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
 
     // Loading may have finished during the last popup pass or delay.
     if (isGameAtFront() && isInHomePage()) return !isDoubleCheck || isInHomePage()
-    if (recoverGame) killGame()
+    if (recoverGame && isGameAtFront()) {
+        val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
+        if (frame != null && villageScreen(frame) == VillageScreen.BATTLE) pauseUnexpectedBattle()
+        else if (frame != null && validVillageFrame(frame)) killGame()
+    }
     return false
 }
 
@@ -143,14 +168,22 @@ private suspend fun awaitMainScreen(isDoubleCheck: Boolean, recoverGame: Boolean
 // after the fact instead of needing to reproduce it live.
 // Uses the app's private storage: scoped storage on modern Android rejects direct writes to
 // a non-default top-level directory like /sdcard/sun_debug from a regular File/FileOutputStream.
+internal fun debugImageSlot(option: String, passes: Int): Int? =
+    if (option == "1" && passes >= 5 && passes % 5 == 0) (passes / 5 - 1) % 6 else null
+
 private suspend fun dumpUnrecognizedScreen(stuckPasses: Int) {
+    val slot = debugImageSlot(getStaticConfig(Schema.GLOBAL_SETTINGS.RUNTIME_SCREENSHOT.key), stuckPasses)
+        ?: return
+    if (!isGameAtFront()) return
     try {
         val context = ScreenCaptureManager.getContext() ?: return
         val bitmap = ScreenCaptureManager.capture(asBitmap = true) as? Bitmap ?: return
         try {
             val dir = File(context.filesDir, "sun_debug")
             if (!dir.exists()) dir.mkdirs()
-            val file = File(dir, "unrecognized_screen_${stuckPasses}_${System.currentTimeMillis()}.png")
+            // Keep only six private diagnostic slots. Do not delete unrelated or historical files.
+            if (bitmap.width != 1280 || bitmap.height != 720 || !isGameAtFront()) return
+            val file = File(dir, "village_unknown_$slot.png")
             FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
             ShowMessage.record("调试：未识别画面截图已保存到 ${file.absolutePath}")
         } finally {
@@ -171,123 +204,64 @@ suspend fun clickRightBottom(times: Int, delayTime: Int = 50) {
 }
 
 
-// Returns true if any known popup/dialog/button schema was matched and tapped this pass,
-// so callers can detect "stuck" screens where no candidate schema covers what's on screen.
-private suspend fun closeAdvertisements(frame: ScreenCaptureManager.CaptureResult): Boolean {
-    var screenBuffer = frame
-    var matchedAny = false
+// Navigation and the entry loop share the same dry, replayable popup classifier.
+internal suspend fun dismissVillageOverlay(overlay: VillageScreen, deadline: Long): Boolean {
+    if (!overlay.canDismiss || !isGameAtFront()) return false
+    val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return false
+    if (villageOverlay(frame) != overlay) return false
+    val popup = overlayPopup(frame, overlay) ?: return false
+    return dispatchPopup(popup, deadline) == PopupResult.HANDLED
+}
 
-    // 2. Define the schemas to check against
-    val homeSchemas = listOf(
-        MyColors.ExclusiveGift,
-        MyColors.MorePointCoupon,
-        MyColors.GreenConfirm,
-        MyColors.CNAd,
-        MyColors.ClanChat,
-        MyColors.OldShopButton,
-        MyColors.NewShopButton,
-        MyColors.CNProsperity,
-        MyColors.MagicalItem,
-        MyColors.CNPuppetAd,
-        MyColors.CNBackFromAwards,
-        MyColors.CollectChest,
-        MyColors.EditModeWrench,
-        MyColors.MiddleGreenButton,
-        MyColors.ChestRewardContinue,
-        MyColors.ClanLeagueReturnCamp,
-        MyColors.CNCultivationAd,
-        MyColors.TencentQinglongAd,
-        MyColors.NewUpgradeList,
-        MyColors.TencentOrangeCross,
-    )
+private enum class PopupResult { NONE, CHANGED, HANDLED, PAUSE }
 
-    // 3. Iterate through schemas
-    homeSchemas.forEach { schema ->
-        // Check if the current schema exists on the current screenBuffer
-        val point = findMultiColors(byteBuffer = screenBuffer, schema = schema, increment = 1)
+private suspend fun entryCandidate(frame: ScreenCaptureManager.CaptureResult, screen: VillageScreen): EntryPopup? {
+    if (screen.canDismiss) return overlayPopup(frame, screen)
+    if (screen != VillageScreen.UNKNOWN) return null
+    // An account switch may navigate, but must not collect another account's rewards.
+    val active = GlobalVars.isPlaying.value && !GlobalVars.isSwitchingAccount &&
+        GlobalVars.configStates[Schema.GLOBAL_SETTINGS.BATCH_CREATE_ACCOUNT.key] != null
+    return legacyPopup(frame,
+        active && getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.ENABLED.key),
+        active && getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.CLAIM_DAILY_REWARD.key),
+        active && getBooleanConfigRuntime(Schema.BUILDER_BASE_SETTINGS.ENABLED.key))
+}
 
-        if (point != null) {
-            matchedAny = true
-            // If found, perform the tap
-            TouchActions.tap(point.x, point.y, delayTime = 1000)
-            // 4. Retake the screenBuffer so the next schema check uses the updated screen
-            screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return@forEach // Use return@forEach to skip to next if capture fails
-        }
+private suspend fun dispatchPopup(popup: EntryPopup, deadline: Long): PopupResult {
+    val account = InGamesVars.currentAccountNumber
+    val switching = GlobalVars.isSwitchingAccount
+    suspend fun active() = isGameAtFront() && SystemClock.elapsedRealtime() < deadline &&
+        switching == GlobalVars.isSwitchingAccount && (switching || GlobalVars.isPlaying.value) &&
+        InGamesVars.currentAccountNumber == account
+    suspend fun observe(): EntryPopup? {
+        val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return null
+        return entryCandidate(frame, villageScreen(frame))
     }
-    // Reuse screenBuffer for remaining checks; refresh after each tap
-    findMultiColors(byteBuffer = screenBuffer, schema = MyColors.UpgradeTHArrow, increment = 1)?.let {
-        matchedAny = true
-        TouchActions.tap(it.x + 50, it.y + 100, delayTime = 500)
-        screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: logAndRestart("failed to take screenshot at close advertisement")
+    delay(150)
+    val trace = "VillageCheck stage=entry screen=${popup.screen} action=${popup.action}"
+    if (popup.points.isEmpty()) {
+        if (!active() || observe() != popup || !active()) return PopupResult.CHANGED
+        ShowMessage.record("$trace tapped=false result=REVIEW")
+        GlobalVars.isAutoRunEnabled = false
+        GlobalVars.isPlaying.value = false
+        ShowMessage("检测到编辑或奖励页面，已暂停。请手动处理后再继续。", isChecking = false)
+        return PopupResult.PAUSE
     }
-    findMultiColors(byteBuffer = screenBuffer, schema = MyColors.CollectElixirCartTutorial, increment = 1)?.let {
-        matchedAny = true
-        TouchActions.tap(644, 377)
-        repeat(10) {
-            TouchActions.tap(946, 601, delayTime = 300)
-        }
-
+    val sent = applyPopup(popup, ::active, ::observe) {
+        TouchActions.tap(it.x, it.y, isJitter = false, delayTime = it.waitMs)
     }
-    findMultiColors(byteBuffer = screenBuffer, schema = MyColors.TencentChildProtection, increment = 1)?.let {
-        matchedAny = true
-        TouchActions.tap(1011, 87, delayTime = 500)
-        screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: logAndRestart("failed to take screenshot at close advertisement")
-    }
-    findMultiColors(byteBuffer = screenBuffer, schema = MyColors.DailyLoginReward, increment = 1)?.let {
-        matchedAny = true
-        // A disabled main world may dismiss this entry popup but must not claim its rewards.
-        if (getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.ENABLED.key) &&
-            getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.CLAIM_DAILY_REWARD.key)) {
-            TouchActions.tap(622, 492, delayTime = 2000)
-        } else {
-            TouchActions.tap(it.x, it.y)
-        }
-        screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: logAndRestart("failed to take screenshot at close advertisement")
-    }
-    findMultiColors(byteBuffer = screenBuffer, schema = MyColors.ReturnAwards, increment = 1)?.let {
-        matchedAny = true
-        // Define the coordinate pairs in order of execution
-        val tapPoints = listOf(
-            257 to 297, 464 to 307, 662 to 305, 267 to 512, 466 to 511, 654 to 515, 882 to 513, 1077 to 101
-        )
-
-        // Iterate through points to reduce code redundancy
-        tapPoints.forEach { (x, y) ->
-            TouchActions.tap(x, y, delayTime = 100)
-        }
-        screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: logAndRestart("failed to take screenshot at close advertisement")
-    }
-    findMultiColors(byteBuffer = screenBuffer, schema = MyColors.CancelEditMode, increment = 1)?.let {
-        matchedAny = true
-        TouchActions.tap(it.x, it.y, delayTime = 500)
-        TouchActions.tap(788, 464)
-        screenBuffer = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: logAndRestart("failed to take screenshot at close advertisement")
-    }
-    if (findMultiColors(byteBuffer = screenBuffer, schema = MyColors.TrainingPageGlobal, increment = 1) != null) {
-        matchedAny = true
-        TouchActions.tap(1232, 65, delayTime = 300)
-        return matchedAny
-    }
-    findMultiColors(byteBuffer = screenBuffer, schema = MyColors.TrainingPage, increment = 1)?.let {
-        matchedAny = true
-        TouchActions.tap(219, 139, delayTime = 1000)//close training tap
-        TouchActions.tap(1232, 65, delayTime = 300)//close training page
-    }
-    if (MyColors.BattleRewardSchemas.any { findMultiColors(schema = it) != null }) {
-        TouchActions.tap(920, 365, delayTime = 1000)
-        matchedAny = true
-    }
-    return matchedAny
+    ShowMessage.record("$trace count=$sent tapped=${sent > 0}")
+    return if (sent == 0) PopupResult.CHANGED else PopupResult.HANDLED
 }
 
 // CN 19.101: require the hammer, both resource add buttons and the battle button together.
-private val cnVillage = ColorSchema.parse(
+private val cnVillage by lazy { ColorSchema.parse(
     1034, 587, 1039, 592, "0ECCFA",
     "10|92|0FB7FC,104|81|10BBFD,34|30|E3D1BE,27|44|DDCAB6,70|58|0D70B7," +
         "-77|-394|2CAC44,-68|-402|FFFFFF,-79|-344|2CAD44,-68|-352|FFFFFF," +
         "-889|-2|0ECEFA,-896|95|0FB7FC,-791|91|0FB8FC,-786|13|0EC8FB",
     0, 0.88
-)
+) }
 
 suspend fun isInHomePage(): Boolean {
     val screen = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
@@ -296,7 +270,10 @@ suspend fun isInHomePage(): Boolean {
 }
 
 // Replay the actual raw-buffer decision offline, including rejection of dialogs and menus.
-internal suspend fun isHomeFrame(screen: ScreenCaptureManager.CaptureResult): Boolean {
+internal suspend fun isHomeFrame(screen: ScreenCaptureManager.CaptureResult): Boolean =
+    villageOverlay(screen) == null && hasHomeMarkers(screen)
+
+internal suspend fun hasHomeMarkers(screen: ScreenCaptureManager.CaptureResult): Boolean {
     suspend fun matches(schema: ColorSchema): Boolean =
         findMultiColors(byteBuffer = screen, schema = schema, increment = 1) != null
 

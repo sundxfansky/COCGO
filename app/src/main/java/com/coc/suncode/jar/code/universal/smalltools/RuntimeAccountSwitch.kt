@@ -39,7 +39,7 @@ object RuntimeAccountSwitch {
         // Before the first bot run, use the persisted position rather than the default account 1.
         if (InGamesVars.hasCurrentAccount) return InGamesVars.currentAccountNumber
         val range = accountRange()
-        return readMemory(StorageKeys.ACCOUNT_NUMBER).toIntOrNull()?.takeIf { it in range } ?: range.first
+        return progressStart(range)
     }
 
     private fun accountSave(number: Int): AccountSave? {
@@ -91,7 +91,7 @@ object RuntimeAccountSwitch {
         }
         InGamesVars.currentAccountNumber = save.number
         InGamesVars.currentGameVersion = save.version
-        if (!writeMemory(StorageKeys.ACCOUNT_NUMBER, save.number.toString())) {
+        if (!storeProgress(save.number)) {
             ShowMessage("已切号，但账号记忆保存失败，辅助保持暂停", isChecking = false)
             return false
         }

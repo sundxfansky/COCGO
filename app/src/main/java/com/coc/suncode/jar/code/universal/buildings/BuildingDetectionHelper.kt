@@ -110,6 +110,7 @@ val ALL_BUILDINGS = listOf(
     "野蛮人之王",
     "飞盾战神",
     "亡灵王子",
+    "飞龙公爵",
 )
 
 /**
@@ -199,7 +200,23 @@ fun countGreenPixelsInArea(
  * - Replaces OCR-misread "减墙" with "城墙"
  * - Strips trailing "x" / "X" followed by digits (e.g. "储金罐x2" → "储金罐")
  */
-fun cleanBuildingName(raw: String): String {
+fun cleanBuildingName(raw: String): String = normalizeBuildingName(raw, fuzzy = true)
+
+// Never choose a different building from two equally plausible labels on the current side list.
+internal fun sideBuildingName(raw: String): String? {
+    val name = normalizeBuildingName(raw, fuzzy = false)
+    val label = name.removePrefix("新")
+    val known = when (label) {
+        "地窗", "地备" -> "地雷"
+        "巨型地盂" -> "巨型地雷"
+        "金扩" -> "金矿"
+        "隐形弹筑", "隐形弹黄", "隐形弹英", "隐开形弹煲" -> "隐形弹簧"
+        else -> label.takeIf { it in ALL_BUILDINGS } ?: return null
+    }
+    return if (name.startsWith("新")) "新$known" else known
+}
+
+private fun normalizeBuildingName(raw: String, fuzzy: Boolean): String {
     // Remove whitespace and pipes immediately
     var name = raw.replace(" ", "").replace("|", "")
 
@@ -258,7 +275,8 @@ fun cleanBuildingName(raw: String): String {
         name = name.replace(error, correction)
     }
     // Remove all text starting from 'x' or 'X' (e.g. "建筑xgas6" -> "建筑")
-    name = name.replace(Regex("[xX].*"), "")
+    name = name.replace(Regex("[xX×].*"), "")
+    if (!fuzzy) return name
 
     // If the name starts with "新", keep it as is to skip fuzzy matching
     if (name.startsWith("新")) {

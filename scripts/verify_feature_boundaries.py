@@ -2,6 +2,7 @@
 """Reject class dependencies that would bind a feature to another feature's implementation."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -48,6 +49,11 @@ def verify(catalog, roots):
     specs = json.loads(catalog.read_text(encoding='utf-8'))
     classes = {}
     for root in roots:
+        # Windows can list a directory yet fail to read its long generated Kotlin class names.
+        if os.name == 'nt':
+            path = os.path.abspath(root)
+            if not path.startswith(('\\\\?\\', '\\\\.\\')):
+                root = Path('\\\\?\\UNC\\' + path[2:] if path.startswith('\\\\') else '\\\\?\\' + path)
         for path in root.rglob('*.class'):
             # Join path parts so the class name is correct with both '/' and '\\' separators.
             name = '.'.join(path.relative_to(root).with_suffix('').parts)

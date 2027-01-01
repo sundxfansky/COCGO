@@ -12,7 +12,8 @@ import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.universal.buildings.BaseType
-import com.coc.suncode.jar.code.universal.buildings.walls.calculateResourcesPercentage
+import com.coc.suncode.jar.code.universal.buildings.walls.readResourceLevels
+import com.coc.suncode.jar.code.universal.needsDonationFarming
 import com.coc.suncode.jar.code.universal.clickRightBottom
 import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.enterMainScreen
@@ -78,7 +79,12 @@ suspend fun donateToClan(): Boolean {
                 continue
             }
         }
-        val resources = calculateResourcesPercentage(BaseType.Main)
+        val resources = readResourceLevels(BaseType.Main)
+        if (resources == null) {
+            if (!checkReconnections()) return false
+            delayWithMultiplier(1500)
+            continue
+        }
         // Default to 0; only updated when the dark elixir icon is visible on screen
         var darkElixirPercentage = 0
         val darkElixirIcon = findMultiColors(schema = MyColors.DarkElixirIcon, increment = 1)
@@ -100,14 +106,11 @@ suspend fun donateToClan(): Boolean {
 
         // Check whether resources have recovered above the higher threshold
         val isDarkElixirUnlocked = darkElixirIcon != null
-        val bothRecovered = resources.elixir >= higherThreshold && (!isDarkElixirUnlocked || darkElixirPercentage >= higherThreshold)
-        if (bothRecovered) {
-            inFarmingMode = false
-        }
-        // Check whether either resource is below the lower threshold
-        val isResourceLow = resources.elixir < lowerThreshold || (isDarkElixirUnlocked && darkElixirPercentage < lowerThreshold)
-        if (isResourceLow || inFarmingMode) {
-            inFarmingMode = true
+        val automatic = getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.ENABLED.key) &&
+            getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.AUTO_ATTACK.key) && FeatureRuntime.isEnabled("main_attack")
+        inFarmingMode = needsDonationFarming(automatic, inFarmingMode, resources,
+            darkElixirPercentage.takeIf { isDarkElixirUnlocked }, lowerThreshold, higherThreshold)
+        if (inFarmingMode) {
             // Fire a battle only if 3 minutes have elapsed since the last one;
             // the donation loop keeps running normally between battles
             val timeSinceLastBattle = System.currentTimeMillis() - lastBattleTime

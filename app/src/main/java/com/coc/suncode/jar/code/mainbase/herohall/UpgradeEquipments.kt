@@ -12,13 +12,13 @@ import com.coc.suncode.core.util.touchactions.TouchActions
 import com.coc.suncode.jar.ui.schema.Schema
 import com.coc.suncode.core.util.basic.delayWithMultiplier
 
-private data class HeroEquipmentEntry(
+internal data class HeroEquipmentEntry(
     val displayName: String, val tapX: Int, val tapY: Int, val equipments: List<Pair<String, ColorSchema>>
 )
 
 private const val STEP_DELAY = 1000
 
-private val HERO_ENTRIES = listOf(
+internal val HERO_ENTRIES = listOf(
     HeroEquipmentEntry(
         displayName = "野蛮人之王", tapX = 129, tapY = 395, equipments = listOf(
             Pair(Schema.MAIN_BASE_EQUIPMENTS.BARBARIAN_KING_PUPPET.key, MyColors.BarbarianKingBarbarianPuppet),
@@ -100,7 +100,7 @@ private val EQUIPPED_EQUIPMENT_SCHEMAS = mapOf(
 )
 
 
-private enum class EquipmentUpgradeMode {
+internal enum class EquipmentUpgradeMode {
     QUICK,
     BY_HERO
 }
@@ -137,7 +137,7 @@ internal suspend fun upgradeEquipmentsAction(): Boolean {
     return true
 }
 
-private fun equipmentUpgradeMode(): EquipmentUpgradeMode? {
+internal fun equipmentUpgradeMode(): EquipmentUpgradeMode? {
     if (!getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.UPGRADE_ALL_GEAR.key)) return null
     val quickEnabled = getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.UPGRADE_EQUIPMENTS_QUICK.key)
     val heroEnabled = getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.UPGRADE_EQUIPMENTS_BY_HERO.key)
@@ -183,7 +183,7 @@ private suspend fun upgradeEquippedEquipmentsQuickly() {
     tryUpgradeEquippedEquipment(HERO_ENTRIES)
 }
 
-private fun orderedEnabledEquipments(hero: HeroEquipmentEntry): List<Pair<String, ColorSchema>> =
+internal fun orderedEnabledEquipments(hero: HeroEquipmentEntry): List<Pair<String, ColorSchema>> =
     hero.equipments
         .filter { (key, _) -> getBooleanConfigRuntime(key) }
         .sortedBy { (key, _) ->

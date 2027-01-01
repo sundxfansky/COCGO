@@ -48,6 +48,7 @@ public final class RootActionProcess {
 
     public static void main(String[] args) {
         RootActionProcess worker = new RootActionProcess();
+        int exitCode = 0;
         try {
             // Root authorization belongs to the host app, never to an externally reachable socket.
             if (Os.getuid() != 0) {
@@ -63,6 +64,7 @@ public final class RootActionProcess {
                 worker.dispatch(line);
             }
         } catch (Exception error) {
+            exitCode = 1;
             try {
                 worker.reply(failure(error));
             } catch (Exception ignored) {
@@ -71,6 +73,16 @@ public final class RootActionProcess {
         } finally {
             worker.close();
         }
+        // This is the private app_process entry point, never the host Activity.
+        // On MuMu Android 15, returning from main after ART teardown crashes in __cxa_finalize.
+        // Complete cleanup and let the VM run its shutdown hooks before native teardown.
+        try {
+            if (!worker.commands.awaitTermination(1200, TimeUnit.MILLISECONDS)) exitCode = 1;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            exitCode = 1;
+        }
+        System.exit(exitCode);
     }
 
     private void dispatch(String line) throws IOException {

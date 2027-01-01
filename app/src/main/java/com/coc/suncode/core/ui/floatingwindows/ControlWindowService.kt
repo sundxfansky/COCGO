@@ -215,8 +215,8 @@ class ControlWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner 
                         Intent(this@ControlWindowService, UIWindowService::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
-                    GlobalVars.isAutoRunEnabled = true
-                    GlobalVars.autoRunTimer = 60
+                    // Opening settings from the toolbar is always a manual pause.
+                    GlobalVars.isAutoRunEnabled = false
                     GlobalVars.updateWindowPosition = false
                     startService(intent)
                 },
@@ -278,7 +278,7 @@ class ControlWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         Shell.cmd("am start -n com.coc.suncode/.MainActivity >>/dev/null 2>&1").exec()
-        GlobalVars.autoRunTimer = 5
+        GlobalVars.isAutoRunEnabled = false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -286,7 +286,7 @@ class ControlWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner 
         if (intent == null) {
             // Relaunch MainActivity to re-initialize the full app (JAR loading, etc.)
             Shell.cmd("am start -n com.coc.suncode/.MainActivity >>/dev/null 2>&1").exec()
-            GlobalVars.autoRunTimer = 5
+            GlobalVars.isAutoRunEnabled = false
         }
         updateForegroundRecord()
         lifecycleRegistry.currentState = Lifecycle.State.STARTED

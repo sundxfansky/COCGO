@@ -5,6 +5,11 @@ import com.coc.suncode.jar.code.universal.InGamesVars
 import com.coc.suncode.jar.code.universal.smalltools.getStaticConfig
 import com.coc.suncode.jar.ui.schema.Schema
 import com.coc.suncode.core.util.basic.ShowMessage
+import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
+import com.coc.suncode.jar.code.universal.villageScreen
+import com.coc.suncode.jar.code.colorschema.MyColors
+import com.coc.suncode.jar.code.universal.colors.findMultiColors
+import com.coc.suncode.jar.code.universal.buildings.BaseType
 
 /**
  * Data class representing the game's core resources.
@@ -32,12 +37,30 @@ data class Resources(
 suspend fun recognizeResources(isOpponent: Boolean = false): Resources =
     recognizeResourcesOrNull(isOpponent) ?: Resources()
 
+internal suspend fun villageResources(frame: ScreenCaptureManager.CaptureResult): Resources? {
+    val base = villageScreen(frame).base ?: return null
+    suspend fun amount(top: Int): Int? {
+        val raw = TextRecognizer.readLine(frame, 1040, top, 1219, top + 27)
+        if (raw.none { it.isDigit() }) return null
+        return extractValue(raw).takeIf { it in 0..999_999_999 }
+    }
+    val gold = amount(25) ?: return null
+    val elixir = amount(74) ?: return null
+    // The third counter is gems in the builder base and in low-level villages without a dark store.
+    val darkStore = base == BaseType.Main && findMultiColors(MyColors.DarkElixirIcon, byteBuffer = frame, increment = 1) != null
+    return Resources(gold, elixir, if (darkStore) amount(123) ?: 0 else 0)
+}
+
 suspend fun recognizeResourcesOrNull(isOpponent: Boolean = false): Resources? {
     suspend fun readCounters(left: Int, top: Int, right: Int, bottom: Int): List<RecognizedText> =
         TextRecognizer.recognize(
             left, top, right, bottom, useChinese = false, threshold = if (isOpponent) 150 else 240
         ).filter { line -> line.text.any { it.isDigit() } }
 
+    if (!isOpponent) {
+        val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return null
+        if (InGamesVars.currentGameVersion == GameVersion.CN) return villageResources(frame)
+    }
     val results = if (!isOpponent) {
         readCounters(990, 20, 1270, 190)
     } else if (InGamesVars.currentGameVersion == GameVersion.GLOBAL) {

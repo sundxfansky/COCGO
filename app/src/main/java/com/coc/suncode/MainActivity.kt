@@ -1,5 +1,6 @@
 package com.coc.suncode
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,6 +9,7 @@ import androidx.lifecycle.lifecycleScope
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.ui.floatingwindows.UIWindowService
 import com.coc.suncode.core.system.checkpermissions.CheckRootScreen
+import com.coc.suncode.core.system.daemon.isFreshBootEntry
 import com.coc.suncode.core.system.screencapture.ProjectionPermissionHelper
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.util.basic.ShowMessage
@@ -23,6 +25,8 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var projectionPermissionHelper: ProjectionPermissionHelper
+    internal var bootCountdownAllowed = false
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,6 +35,13 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
+        // Arm once, before the asynchronous permission checks. Early touches must stay cancelled.
+        bootCountdownAllowed = isFreshBootEntry(
+            intent.component?.className, savedInstanceState != null,
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        )
+        GlobalVars.isAutoRunEnabled = bootCountdownAllowed
+        GlobalVars.autoRunTimer = 60
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         // Install the in-app log sinks before model extraction so startup failures are visible.
         ShowMessage.init(applicationContext)
@@ -69,15 +80,32 @@ class MainActivity : ComponentActivity() {
             return
         }
         UIWindowService.isActivityVisible = true
+        if (!bootCountdownAllowed) GlobalVars.isAutoRunEnabled = false
         if (GlobalVars.isConfigLoaded && AppStateManager.currentMode == AppMode.Run) {
             // Returning to an existing launcher page must pause the active automation session.
             GlobalVars.isPlaying.value = false
             AppStateManager.setMode(AppMode.Main)
             GlobalVars.autoRunTimer = 60
-            GlobalVars.isAutoRunEnabled = true
+            cancelBootCountdown()
         }
         ShowMessage.record("MainActivity.onResume：启动云同步检查")
         CloudSyncManager.ensureStarted(this)
+    }
+
+    private fun cancelBootCountdown() {
+        bootCountdownAllowed = false
+        GlobalVars.isAutoRunEnabled = false
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        cancelBootCountdown()
+    }
+
+    override fun onStop() {
+        // A task restored later must not resume an unattended countdown.
+        cancelBootCountdown()
+        super.onStop()
     }
 
     override fun onPause() {

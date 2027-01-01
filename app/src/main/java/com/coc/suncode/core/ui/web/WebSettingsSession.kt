@@ -3,6 +3,7 @@ package com.coc.suncode.core.ui.web
 import android.content.Context
 import android.graphics.Bitmap
 import com.coc.suncode.BuildConfig
+import com.coc.suncode.MainActivity
 import com.coc.suncode.core.data.cloud.CloudSyncManager
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.data.village.CocVillageExports
@@ -136,9 +137,12 @@ class WebSettingsSession(
     }
 
     suspend fun runCountdown() {
-        while (GlobalVars.isAutoRunEnabled) {
+        // Only a live boot activity may cross the timer boundary, even if another UI changes shared state.
+        fun armed() = !closed && (context as? MainActivity)?.bootCountdownAllowed == true &&
+            GlobalVars.isAutoRunEnabled && AppStateManager.currentMode == AppMode.Main
+        while (armed()) {
             delay(1000)
-            if (!GlobalVars.isAutoRunEnabled) return
+            if (!armed()) return
             GlobalVars.autoRunTimer--
             if (GlobalVars.autoRunTimer <= 0) {
                 try {

@@ -3,6 +3,8 @@ package com.coc.suncode.jar.code.universal.smalltools
 import android.graphics.Point
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
+import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.data.cloud.CloudSyncManager
 import com.coc.suncode.core.util.basic.ClipboardHelper
 import com.coc.suncode.core.util.basic.ClipboardText
@@ -15,6 +17,9 @@ import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.colorschema.VillageControls
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.InGamesVars
+import com.coc.suncode.jar.code.universal.VillageScreen
+import com.coc.suncode.jar.code.universal.villageScreen
+import com.coc.suncode.jar.code.universal.colors.findMultiColors
 import com.coc.suncode.jar.code.universal.colors.findMultiColorsUntil
 import com.coc.suncode.jar.code.universal.enterMainScreen
 import com.coc.suncode.jar.code.universal.isInHomePage
@@ -24,6 +29,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.GsonBuilder
 import com.google.gson.Strictness
+import kotlinx.coroutines.delay
 
 private const val TOWN_HALL_ID = 1000001
 private val gameJsonParser = GsonBuilder().setStrictness(Strictness.STRICT).create()
@@ -57,16 +63,18 @@ internal suspend fun exportGameJson(afterSwitch: Boolean, requireSnapshot: Boole
     val previous = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) ClipboardHelper.readClipboard()?.text else null
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && !enterMainScreen()) return false
     ShowMessage("账号$account，正在导出游戏数据")
-    if (!openGameExportSettings(version)) {
+    val layout = openGameExportSettings(version)
+    if (layout == null) {
         ShowMessage("未找到游戏设置入口")
         return finish()
     }
 
     // Settings order varies by version. A guessed position can toggle unrelated options.
-    val copyButton = findExportButton(version) ?: run {
+    val copyButton = findExportButton(version, layout) ?: run {
         ShowMessage("未识别到复制按钮，已取消本次导出")
         return finish()
     }
+    if (!isGameAtFront() || (layout == ExportLayout.TABBED && !onExportList())) return finish()
     val copyStartedAt = System.currentTimeMillis()
     TouchActions.tap(copyButton.x, copyButton.y, delayTime = 650)
     val clipboard = ClipboardHelper.readClipboard()
@@ -116,17 +124,54 @@ private suspend fun closeGameExportSettings(recoverGame: Boolean): Boolean {
     return if (recoverGame) enterMainScreen() else isGameAtFront() && isInHomePage()
 }
 
-private suspend fun openGameExportSettings(version: GameVersion): Boolean {
-    val tabbed = version == GameVersion.CN && findMultiColorsUntil(
-        schemas = listOf(MyColors.MainBaseWorker6, MyColors.MainBaseBuildingUpgradeEntryGlobal), duration = 350
-    ) != null
+internal enum class ExportLayout { CLASSIC, TABBED }
+
+private suspend fun onExportList(): Boolean {
+    val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return false
+    return villageScreen(frame) == VillageScreen.MORE_SETTINGS
+}
+
+private suspend fun awaitExportPage(vararg pages: VillageScreen): VillageScreen? {
+    val deadline = SystemClock.elapsedRealtime() + 2500L
+    while (SystemClock.elapsedRealtime() < deadline) {
+        if (!isGameAtFront()) return null
+        val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult
+        val page = frame?.let { villageScreen(it) }
+        if (page != null && page in pages) {
+            ShowMessage.record("VillageCheck stage=export screen=$page")
+            return page
+        }
+        if (page == VillageScreen.DIALOG) return null
+        delay(150)
+    }
+    return null
+}
+
+internal suspend fun openGameExportSettings(version: GameVersion): ExportLayout? {
+    if (!isGameAtFront()) return null
+    val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return null
+    val home = villageScreen(frame)
+    if (!home.home || home == VillageScreen.BUILDER) return null
+    val tabbed = version == GameVersion.CN &&
+        listOf(MyColors.MainBaseWorker6, MyColors.MainBaseBuildingUpgradeEntryGlobal).any {
+            findMultiColors(it, byteBuffer = frame, increment = 1) != null
+        }
     if (tabbed) {
-        TouchActions.tap(70, 80, delayTime = 500)
-        if (findMultiColorsUntil(schemas = listOf(VillageControls.profileTabs), duration = 1200) == null) return false
-        TouchActions.tap(1010, 60, delayTime = 450)
-        val more = findMultiColorsUntil(schemas = listOf(VillageControls.moreSettings), duration = 1200) ?: return false
-        TouchActions.tap(more.x + 82, more.y + 12, delayTime = 450)
-        return true
+        TouchActions.tap(70, 80, isJitter = false, delayTime = 500)
+        // The game can remember either the profile tab or settings from the previous visit.
+        var page = awaitExportPage(VillageScreen.PROFILE, VillageScreen.SETTINGS, VillageScreen.MORE_SETTINGS)
+            ?: return null
+        if (page == VillageScreen.PROFILE && isGameAtFront()) {
+            TouchActions.tap(1010, 60, isJitter = false, delayTime = 450)
+            page = awaitExportPage(VillageScreen.SETTINGS, VillageScreen.MORE_SETTINGS) ?: return null
+        }
+        if (page == VillageScreen.SETTINGS) {
+            val more = findMultiColors(VillageControls.moreSettings, increment = 1) ?: return null
+            if (!isGameAtFront()) return null
+            TouchActions.tap(more.x + 82, more.y + 12, isJitter = false, delayTime = 450)
+            page = awaitExportPage(VillageScreen.MORE_SETTINGS) ?: return null
+        }
+        return ExportLayout.TABBED.takeIf { page == VillageScreen.MORE_SETTINGS }
     }
     if (version == GameVersion.CN) {
         TouchActions.tap(1230, 450)
@@ -137,22 +182,26 @@ private suspend fun openGameExportSettings(version: GameVersion): Boolean {
     if (settings != null) {
         TouchActions.tap(settings.x, settings.y, delayTime = 400)
     } else if (version == GameVersion.CN) {
-        return false
+        return null
     } else {
         TouchActions.tap(1010, 60, delayTime = 400)
     }
     if (version == GameVersion.CN) TouchActions.tap(630, 610, delayTime = 400)
     else TouchActions.tap(640, 635, delayTime = 400)
-    return true
+    return ExportLayout.CLASSIC
 }
 
-private suspend fun findExportButton(version: GameVersion): Point? {
+internal suspend fun findExportButton(version: GameVersion, layout: ExportLayout): Point? {
     val label = if (version == GameVersion.CN) "复制" else "Copy"
-    repeat(5) {
-        if (!isGameAtFront()) return null
+    repeat(6) { index ->
+        if (!isGameAtFront() || (layout == ExportLayout.TABBED && !onExportList())) return null
+        findButtonByText(780, 160, 1090, 620, label)?.let {
+            ShowMessage.record("VillageCheck stage=export action=located scrolls=$index x=${it.x} y=${it.y}")
+            return it
+        }
+        if (index == 5 || !isGameAtFront() || (layout == ExportLayout.TABBED && !onExportList())) return null
         TouchActions.swipe(630, 560, 630, 155, delayTime = 350)
         delayWithMultiplier(600)
-        findButtonByText(780, 160, 1090, 620, label)?.let { return it }
     }
     return null
 }

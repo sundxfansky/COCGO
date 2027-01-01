@@ -1,8 +1,9 @@
 import React, { createContext, useContext, useEffect, useId, useMemo, useState } from 'react';
 import schema from './schema.json';
 import { Card, EmbeddedSelect, Help, Icon, Modal, Toggle } from './components.jsx';
-import { copyProfiles, countAccounts, movePriority, normalizeConfig, settingKey, settingValue, updateSetting } from './model.js';
+import { copyProfiles, countAccounts, movePriority, normalizeConfig, profileFields, settingKey, settingValue, updateSetting } from './model.js';
 import { isLocal } from './transport.js';
+import { runtimeBadge, runtimeHelp } from './runtimeSupport.js';
 
 const SchemaContext = createContext(schema);
 function useSchema() {
@@ -41,7 +42,12 @@ const equipmentHeroes = [
 ];
 const pairedNames = new Set(Object.values(pairedModules));
 const isPriority = (module) => Boolean(pairedModules[module.name]);
-const matches = (setting, search) => !search || `${setting.displayName} ${setting.help || ''}`.toLowerCase().includes(search.toLowerCase());
+const matches = (setting, search) => !search || `${setting.displayName} ${setting.help || ''} ${runtimeBadge(setting.key)}`.toLowerCase().includes(search.toLowerCase());
+
+function RuntimeBadge({ name }) {
+  const status = runtimeBadge(name);
+  return status ? <small className="runtime-badge" data-setting={name}>{status}</small> : null;
+}
 
 function Field({ setting, scope = 'GLOBAL', account = 1, config, onChange, disabled }) {
   const fieldId = useId();
@@ -50,14 +56,14 @@ function Field({ setting, scope = 'GLOBAL', account = 1, config, onChange, disab
   const fixed = scope === 'ACCOUNT' && ['account_config', 'qq_authorization_slot'].includes(setting.key);
   const label = setting.displayName;
   const change = (next) => onChange(updateSetting(config, key, next));
-  const help = fixed ? '该序号与当前账号保持一致，由客户端自动管理。' : setting.help;
+  const help = fixed ? '该序号与当前账号保持一致，由客户端自动管理。' : runtimeHelp(setting);
   const options = setting.key === 'start_method' && config[`game_version${account}`] === '1' ? setting.options?.slice(0, 2) : setting.options;
   const choices = options?.map((option, index) => ({ value: String(index), label: typeof option === 'string' ? option : option.label }));
   if (choices?.length && !choices.some((option) => option.value === value)) {
     choices.push({ value, label: `自定义值：${value}` });
   }
   return <div className={`field field-${setting.kind}`}>
-    <div className="field-label"><label htmlFor={fieldId}>{label}</label><Help label={`${label}说明`}>{help}</Help></div>
+    <div className="field-label"><label htmlFor={fieldId}>{label}</label><RuntimeBadge name={setting.key}/><Help label={`${label}说明`}>{help}</Help></div>
     {setting.kind === 'toggle' ? <Toggle label={label} checked={value === '1'} disabled={disabled || fixed} onChange={(next) => change(next ? '1' : '0')}/> :
       setting.kind === 'select' && choices?.length ? (isLocal() ?
         <EmbeddedSelect id={fieldId} label={label} value={value} options={choices} disabled={disabled || fixed} onChange={change}/> :
@@ -84,7 +90,7 @@ function PriorityList({ module, config, onChange, account, disabled, search, equ
     if (toggle) selectedToggleKeys.add(toggle.key);
     if (!matches(setting, search)) return null;
     return <div className="priority-row" key={setting.key}>
-      <span className="rank">{index + 1}</span><span className="priority-name">{setting.displayName}</span>
+      <span className="rank">{index + 1}</span><span className="priority-name">{setting.displayName}{toggle && <RuntimeBadge name={toggle.key}/>}</span>
       {toggle && <Toggle label={`${toggle.displayName}开启状态`} disabled={disabled} checked={settingValue(config, toggle, 'PROFILE', account) === '1'} onChange={(value) => onChange(updateSetting(config, settingKey(toggle, 'PROFILE', account), value ? '1' : '0'))}/>}
       <div className="reorder-actions"><button type="button" className="icon-button" aria-label={`上移${setting.displayName}`} title="上移" disabled={disabled || index === 0} onClick={() => onChange(movePriority(config, module.settings, account, index, index - 1))}>↑</button><button type="button" className="icon-button" aria-label={`下移${setting.displayName}`} title="下移" disabled={disabled || index === ordered.length - 1} onClick={() => onChange(movePriority(config, module.settings, account, index, index + 1))}>↓</button></div>
     </div>;
@@ -105,10 +111,11 @@ function EquipmentPriorityList({ module, search, ...props }) {
 
 function ProfileSection({ module, ...props }) {
   const [title, accent] = moduleTitles[module.name] || [module.name, 'blue'];
-  if (props.search && !module.settings.some((setting) => matches(setting, props.search))) return null;
+  const fields = profileFields(module).filter((setting) => matches(setting, props.search));
+  if (!fields.length) return null;
   return <details className={`card module-card accent-${accent}`} open={props.search ? true : undefined}>
-    <summary><span className="card-icon"><Icon name={isPriority(module) ? 'bolt' : 'settings'}/></span><h3>{title}</h3><span className="count-label">{module.settings.length} 项</span><Icon name="arrow" size={16}/></summary>
-    <div className="module-body">{isPriority(module) ? <><p className="compact-help">越靠前越优先 <Help>用上下箭头调整顺序。开关决定该项目是否参与，保存后生效。</Help></p>{module.name === 'MAIN_BASE_EQUIPMENT_PRIORITIES' ? <EquipmentPriorityList module={module} {...props}/> : <PriorityList module={module} {...props}/>}</> : <FieldGrid settings={module.settings.filter((setting) => !['main_base_enabled', 'builder_base_enabled', 'no_builder_base'].includes(setting.key))} scope="PROFILE" {...props}/>}</div>
+    <summary><span className="card-icon"><Icon name={isPriority(module) ? 'bolt' : 'settings'}/></span><h3>{title}</h3><span className="count-label">{fields.length} 项</span><Icon name="arrow" size={16}/></summary>
+    <div className="module-body">{isPriority(module) ? <><p className="compact-help">越靠前越优先 <Help>用上下箭头调整顺序。开关决定该项目是否参与，保存后生效。</Help></p>{module.name === 'MAIN_BASE_EQUIPMENT_PRIORITIES' ? <EquipmentPriorityList module={module} {...props}/> : <PriorityList module={module} {...props}/>}</> : <FieldGrid settings={fields} scope="PROFILE" {...props}/>}</div>
   </details>;
 }
 
