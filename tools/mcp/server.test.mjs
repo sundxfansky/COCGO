@@ -130,3 +130,19 @@ test('remote plaintext HTTP is refused before sending credentials', async t => {
   assert.ok(!names.includes('cloud_control'))
   assert.match((await call('cloud_devices')).content[0].text, /HTTPS/)
 })
+
+test('MCP exposes opted-in field tools, rejects invalid keys, shell arguments and paid runs by default', async t => {
+  const { call, names } = await connect(t, { COCGO_ALLOW_DIAGNOSTICS: '1' })
+  for (const name of ['debug_cases', 'debug_run', 'debug_fields', 'debug_stop', 'debug_status', 'debug_frame']) {
+    assert.ok(names.includes(name))
+  }
+  assert.equal(result(await call('debug_cases')).battleEnabled, false)
+  const page = result(await call('debug_fields', { offset: 550 }))
+  assert.equal(page.total, 560)
+  assert.equal(page.fields.length, 10)
+  for (const args of [{ id: 'main_home', shell: 'id' }, { id: 'main_battle', confirmBattle: true },
+    { id: 'settings_field', key: 'unknown' }, { id: 'main_home', key: 'auto_attack' }]) {
+    assert.ok((await call('debug_run', args)).isError)
+  }
+  assert.ok((await call('debug_frame', { runId: 'fake', name: '../secret' })).isError)
+})

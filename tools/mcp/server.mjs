@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { devices, select } from './adb.mjs'
+import { cases, settingFields, diagnosing, startCase, statusOf, stopCase, caseFrame } from './diagnostics.mjs'
 import { villageEvents } from './village.mjs'
 import { configured, listCloud, cloudStatus, controlCloud } from './cloud.mjs'
 
@@ -88,11 +89,36 @@ async function feedback(result, device, settleMs, signal) {
   return { content }
 }
 
+if (process.env.COCGO_ALLOW_DIAGNOSTICS === '1') {
+  const runId = z.string().uuid()
+  tool('debug_cases', '列出可独立冷启动的检查项，区分设备逻辑与真实游戏操作。', {}, async () => ({
+    content: [text({ cases, battleEnabled: process.env.COCGO_ALLOW_BATTLE === '1' })]
+  }))
+  tool('debug_fields', '按名称、键或模块筛选可验证设置，只列定义，不读取账号值。', {
+    filter: z.string().max(80).default(''), offset: integer(0, 10000).default(0)
+  }, async ({ filter, offset }) => {
+    const fields = await settingFields(filter)
+    return { content: [text({ total: fields.length, fields: fields.slice(offset, offset + 50) })] }
+  })
+  tool('debug_run', '单独重开并执行一个用例，返回 runId。游戏项同时冷启动国服。标记 battle 的用例会真实搜敌并可能开战。', {
+    serial, id: z.enum(cases.map(c => c.id)), key: z.string().regex(/^[a-z0-9_]{1,64}$/).optional(), confirmBattle: z.boolean().default(false)
+  }, async args => ({ content: [text(await startCase(args))] }), true)
+  tool('debug_status', '查询本次调试事件、冷启动进程、校验和及截图索引。', {
+    runId, waitMs: integer(0, 15000).default(0)
+  }, async ({ runId, waitMs }) => ({ content: [text(await statusOf(runId, waitMs))] }))
+  tool('debug_frame', '读取本用例指定截图。画面可能包含玩家信息，请在本机查看。', {
+    runId, name: z.string().regex(/^\d{2}_[a-z_]{1,36}$/)
+  }, async ({ runId, name }) => ({ content: [{ type: 'image', mimeType: 'image/png', data: await caseFrame(runId, name) }] }))
+  tool('debug_stop', '停止指定用例，已发生的游戏操作无法回滚。', { runId },
+    async ({ runId }) => ({ content: [text(await stopCase(runId))] }), true)
+}
+
 if (controlEnabled) {
   tool('device_control', '通过 Debug 宿主启动或暂停辅助，默认附带操作后的截图。需要已启动且就绪的新版 Debug APK。', {
     serial, action: z.enum(['start', 'pause']), screenshot: z.boolean().default(true), settleMs
   }, async ({ serial, action, screenshot, settleMs }, signal) => {
     const device = await select(serial, signal)
+    if (diagnosing()) throw new Error('单项调试期间不可启动或暂停常规任务')
     if (!await device.pid()) throw new Error('宿主未运行')
     const result = { serial: device.serial, action }
     try {
@@ -129,6 +155,7 @@ if (configured) {
       deviceId, action: z.enum(['start', 'pause', 'switch', 'end']), account: integer(1, 10000).optional(),
       waitMs: integer(0, 30000).default(16000), serial, settleMs
     }, async (args, signal) => {
+      if (diagnosing()) throw new Error('单项调试期间不可发送云端控制指令')
       const device = args.serial && await select(args.serial, signal)
       if (device && (await device.status()).runtime?.deviceId !== args.deviceId) {
         throw new Error('无法确认 ADB 与云端设备一致，未发送操作')

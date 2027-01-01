@@ -32,12 +32,20 @@ export function inputForeground(text) {
 }
 
 // Only fixed command templates reach the device shell. Never forward stderr or binary error output to MCP.
-async function run(args, signal) {
+async function run(args, signal, timeout = 10000, onLine) {
   try {
-    const { stdout } = await exec(adb, args, {
-      encoding: 'buffer', signal, timeout: 10000, maxBuffer: 24 * 1024 * 1024, windowsHide: true, env: childEnv
+    const request = exec(adb, args, {
+      encoding: 'buffer', signal, timeout, maxBuffer: 24 * 1024 * 1024, windowsHide: true, env: childEnv
     })
-    return stdout
+    if (onLine) {
+      let rest = ''
+      request.child.stdout.on('data', chunk => {
+        const rows = (rest + chunk.toString('utf8')).split(/\r?\n/)
+        rest = rows.pop()
+        rows.forEach(onLine)
+      })
+    }
+    return (await request).stdout
   } catch (err) {
     if (err.code === 'ENOENT') throw new Error('找不到 adb，请设置 COCGO_ADB 或 ANDROID_HOME')
     if (err.killed || err.name === 'AbortError') throw new Error('ADB 操作超时或已取消')
@@ -67,6 +75,27 @@ class Device {
 
   async shell(...args) {
     return (await run(['-s', this.serial, 'shell', ...args], this.signal)).toString().trim()
+  }
+
+  async instrument(test, id, mode, battle, onLine, settingKey) {
+    if ((mode === 'settings_field') !== (settingKey !== undefined) ||
+        (settingKey !== undefined && !/^[a-z0-9_]{1,64}$/.test(settingKey))) throw new Error('设置键格式错误')
+    if (!/^com\.coc\.suncode\.[\w.]+Test#\w+$/.test(test) ||
+        !/^[0-9a-f-]{36}$/.test(id) || !/^[a-z_]+$/.test(mode)) throw new Error('用例格式错误')
+    return (await run(['-s', this.serial, 'shell', 'am', 'instrument', '-w', '-r',
+      '-e', 'class', test, '-e', 'diagnosticId', id, '-e', 'diagnosticCase', mode,
+      ...(settingKey ? ['-e', 'settingKey', settingKey] : []),
+      '-e', 'battle', battle ? 'one' : 'no', host + '.test/androidx.test.runner.AndroidJUnitRunner'],
+    this.signal, battle ? 600000 : 265000, onLine)).toString()
+  }
+
+  async diagnosticFrame(id, name) {
+    if (!/^[0-9a-f-]{36}$/.test(id) || !/^\d{2}_[a-z_]{1,36}$/.test(name)) throw new Error('截图编号错误')
+    const bytes = await run(['-s', this.serial, 'exec-out', 'run-as', host, 'cat',
+      'cache/case-' + id + '/' + name + '.png'], this.signal)
+    const info = await sharp(bytes, { limitInputPixels: 1280 * 720 }).metadata()
+    if (info.format !== 'png' || !((info.width === 1280 && info.height === 720) || (info.width === 720 && info.height === 1280))) throw new Error('截图读取失败')
+    return bytes
   }
 
   async foreground() {
