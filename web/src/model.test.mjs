@@ -69,6 +69,15 @@ test('incompatible modes are isolated to the affected account and international 
   assert.equal(updateSetting(config, 'batch_create_account', '1').after_kick_option, '0');
 });
 
+test('hero reordering preserves global slots, unrelated heroes and the other account', () => {
+  const group = ['cloak', 'puppet', 'bow'].map(key => ({ key, defaultValue: '1' }));
+  const config = { cloak_c1: '9', puppet_c1: '12', bow_c1: '17', king_c1: '1', cloak_c2: '10' };
+  const moved = movePriority(config, group, 1, 0, 1);
+  assert.deepEqual(moved, { ...config, cloak_c1: '12', puppet_c1: '9' });
+  assert.deepEqual(movePriority(moved, group, 1, 1, 0), config);
+  assert.equal(movePriority({ ...config, bow_c1: '9' }, group, 1, 0, 1).bow_c1, '1');
+});
+
 test('priority reordering uses saved order, assigns unique ranks, and retains toggles', () => {
   const settings = [{ key: 'a_priority', defaultValue: '1' }, { key: 'b_priority', defaultValue: '2' }, { key: 'c_priority', defaultValue: '3' }];
   const config = { a_priority_c2: '3', b_priority_c2: '1', c_priority_c2: '2', a_c2: '0', b_c2: '1', a_priority_c1: '1' };

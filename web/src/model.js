@@ -102,9 +102,13 @@ export async function fetchChangedConfig(request, currentVersion, force = false)
 export function movePriority(config, settings, account, from, to) {
   if (from < 0 || to < 0 || from >= settings.length || to >= settings.length) return config;
   const ordered = [...settings].sort((a, b) => Number(settingValue(config, a, 'PROFILE', account)) - Number(settingValue(config, b, 'PROFILE', account)));
+  // Equipment is rendered per hero but its ranks share a global namespace.
+  // Preserve even noncontiguous slots so moving back restores the exact profile.
+  const slots = ordered.map(setting => Number(settingValue(config, setting, 'PROFILE', account)));
+  const valid = slots.every(n => Number.isSafeInteger(n) && n > 0) && new Set(slots).size === slots.length;
   const [item] = ordered.splice(from, 1);
   ordered.splice(to, 0, item);
   const next = { ...config };
-  ordered.forEach((setting, index) => { next[settingKey(setting, 'PROFILE', account)] = String(index + 1); });
+  ordered.forEach((setting, index) => { next[settingKey(setting, 'PROFILE', account)] = String(valid ? slots[index] : index + 1); });
   return next;
 }
