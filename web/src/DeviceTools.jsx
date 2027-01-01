@@ -45,7 +45,7 @@ function AuthorizationLibrary({ setting, config, onChange, disabled, version, on
   const locked = disabled || pending || current?.busy;
   return <Card title="QQ 全局授权库" icon="users" accent="teal" collapsible>
     <div className="field-grid">
-      <label>{setting.displayName}<input type="number" inputMode="numeric" min="1" max="10000" step="1"
+      <label data-config-key={setting.key}>{setting.displayName}<input type="number" inputMode="numeric" min="1" max="10000" step="1"
         value={slot} disabled={locked} onChange={(event) => onChange(setting.key, event.target.value)}/></label>
     </div>
     <p role="status">{!valid ? '请输入 1 至 10000 的授权序号' : current?.summary}</p>
@@ -150,12 +150,12 @@ function GameSaves({ settings, config, onChange, disabled, readOnly, server = fa
   const locked = disabled || busy;
   return <Card title="存档工具" icon="copy" accent="amber" collapsible>
     <div className="field-grid">
-      <div><label htmlFor={id}>{version.displayName}</label>{server ?
+      <div data-config-key={version.key}><label htmlFor={id}>{version.displayName}</label>{server ?
         <select id={id} value={region} disabled={locked} onChange={(event) => onChange(version.key, event.target.value)}>
           {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select> : <EmbeddedSelect id={id} label={version.displayName} value={region}
           options={options} disabled={locked || readOnly} onChange={(value) => onChange(version.key, value)}/>}</div>
-      <label>{name.displayName}<input value={suffix} disabled={locked || readOnly} onChange={(event) => onChange(name.key, event.target.value)}/></label>
+      <label data-config-key={name.key}>{name.displayName}<input value={suffix} disabled={locked || readOnly} onChange={(event) => onChange(name.key, event.target.value)}/></label>
     </div>
     {!server && <div className="actions">
       <button type="button" disabled={locked || !suffix} onClick={() => change('extract')}>提取存档</button>
@@ -280,7 +280,7 @@ function RemoteAuthorization({ setting, config, onChange, disabled, deviceId, to
     : remoteAuthorizationMessages[status?.status];
   return <Card title="QQ 授权" icon="users" accent="teal" collapsible>
     <div className="field-grid">
-      <label>{setting.displayName}<input type="number" inputMode="numeric" min="1" max="10000" step="1"
+      <label data-config-key={setting.key}>{setting.displayName}<input type="number" inputMode="numeric" min="1" max="10000" step="1"
         disabled={disabled || starting} value={slot} onChange={(event) => onChange(setting.key, event.target.value)}/></label>
     </div>
     <div className="actions">

@@ -1,6 +1,7 @@
 package com.coc.suncode.jar.ui.schema
 
 import android.os.Bundle
+import android.os.Process
 import androidx.test.platform.app.InstrumentationRegistry
 import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.core.ui.floatingwindows.BotRuntime
@@ -54,6 +55,7 @@ class RuntimeSettingsMatrixTest {
     private fun fixture(run: () -> Unit) {
         check(GlobalVars.serverActions == null && GlobalVars.pluginUI == null && BotRuntime.job == null)
         check(!GlobalVars.isAutoRunEnabled && !GlobalVars.isPlaying.value)
+        report("hostPid=" + Process.myPid())
         val previous = states.toMap()
         val number = InGamesVars.currentAccountNumber
         try {

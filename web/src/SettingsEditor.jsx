@@ -62,7 +62,7 @@ function Field({ setting, scope = 'GLOBAL', account = 1, config, onChange, disab
   if (choices?.length && !choices.some((option) => option.value === value)) {
     choices.push({ value, label: `自定义值：${value}` });
   }
-  return <div className={`field field-${setting.kind}`}>
+  return <div data-config-key={setting.key} className={`field field-${setting.kind}`}>
     <div className="field-label"><label htmlFor={fieldId}>{label}</label><RuntimeBadge name={setting.key}/><Help label={`${label}说明`}>{help}</Help></div>
     {setting.kind === 'toggle' ? <Toggle label={label} checked={value === '1'} disabled={disabled || fixed} onChange={(next) => change(next ? '1' : '0')}/> :
       setting.kind === 'select' && choices?.length ? (isLocal() ?
@@ -89,7 +89,7 @@ function PriorityList({ module, config, onChange, account, disabled, search, equ
     const toggle = toggles.find((item) => item.key === setting.key.replace(/_priority$/, '') || item.displayName === setting.displayName);
     if (toggle) selectedToggleKeys.add(toggle.key);
     if (!matches(setting, search)) return null;
-    return <div className="priority-row" key={setting.key}>
+    return <div className="priority-row" key={setting.key} data-priority-key={setting.key} data-config-key={toggle?.key}>
       <span className="rank">{index + 1}</span><span className="priority-name">{setting.displayName}{toggle && <RuntimeBadge name={toggle.key}/>}</span>
       {toggle && <Toggle label={`${toggle.displayName}开启状态`} disabled={disabled} checked={settingValue(config, toggle, 'PROFILE', account) === '1'} onChange={(value) => onChange(updateSetting(config, settingKey(toggle, 'PROFILE', account), value ? '1' : '0'))}/>}
       <div className="reorder-actions"><button type="button" className="icon-button" aria-label={`上移${setting.displayName}`} title="上移" disabled={disabled || index === 0} onClick={() => onChange(movePriority(config, module.settings, account, index, index - 1))}>↑</button><button type="button" className="icon-button" aria-label={`下移${setting.displayName}`} title="下移" disabled={disabled || index === ordered.length - 1} onClick={() => onChange(movePriority(config, module.settings, account, index, index + 1))}>↓</button></div>
@@ -113,7 +113,7 @@ function ProfileSection({ module, ...props }) {
   const [title, accent] = moduleTitles[module.name] || [module.name, 'blue'];
   const fields = profileFields(module).filter((setting) => matches(setting, props.search));
   if (!fields.length) return null;
-  return <details className={`card module-card accent-${accent}`} open={props.search ? true : undefined}>
+  return <details data-module={module.name} className={`card module-card accent-${accent}`} open={props.search ? true : undefined}>
     <summary><span className="card-icon"><Icon name={isPriority(module) ? 'bolt' : 'settings'}/></span><h3>{title}</h3><span className="count-label">{fields.length} 项</span><Icon name="arrow" size={16}/></summary>
     <div className="module-body">{isPriority(module) ? <><p className="compact-help">越靠前越优先 <Help>用上下箭头调整顺序。开关决定该项目是否参与，保存后生效。</Help></p>{module.name === 'MAIN_BASE_EQUIPMENT_PRIORITIES' ? <EquipmentPriorityList module={module} {...props}/> : <PriorityList module={module} {...props}/>}</> : <FieldGrid settings={fields} scope="PROFILE" {...props}/>}</div>
   </details>;
@@ -148,7 +148,7 @@ function AccountDetail({ account, setAccount, onBack, config, onChange, disabled
   return <>
     <div className="detail-toolbar"><button type="button" className="secondary" onClick={onBack}><Icon name="back" size={17}/>账号列表</button><div className="account-nav"><button type="button" className="icon-button" aria-label="上一个账号" disabled={account <= 1} onClick={() => setAccount(account - 1)}><Icon name="back" size={17}/></button><strong>账号 {account} <span>/ {count}</span></strong><button type="button" className="icon-button" aria-label="下一个账号" disabled={account >= count} onClick={() => setAccount(account + 1)}><Icon name="arrow" size={17}/></button></div></div>
     <Card title="账号信息" icon="users" accent="teal"><FieldGrid settings={accountModule.settings.filter((setting) => setting.key !== 'account_config')} scope="ACCOUNT" account={account} config={config} onChange={onChange} disabled={disabled} search={search}/></Card>
-    <div className="world-bar"><div className="segments" aria-label="选择世界">{['MAIN_BASE_', 'BUILDER_BASE_'].map((prefix) => <button type="button" key={prefix} className={world === prefix ? 'selected' : ''} aria-pressed={world === prefix} onClick={() => setWorld(prefix)}>{byKey[prefix === 'MAIN_BASE_' ? 'main_base_enabled' : 'builder_base_enabled'].displayName}</button>)}</div><div className="inline-label"><span>{enabled ? '已开启' : '已暂停'}</span><Toggle label={`${master.displayName}总开关`} checked={enabled} disabled={disabled} onChange={(value) => onChange(updateSetting(config, settingKey(master, 'PROFILE', account), value ? '1' : '0'))}/></div></div>
+    <div className="world-bar"><div className="segments" aria-label="选择世界">{['MAIN_BASE_', 'BUILDER_BASE_'].map((prefix) => <button type="button" key={prefix} className={world === prefix ? 'selected' : ''} aria-pressed={world === prefix} onClick={() => setWorld(prefix)}>{byKey[prefix === 'MAIN_BASE_' ? 'main_base_enabled' : 'builder_base_enabled'].displayName}</button>)}</div><div className="inline-label" data-config-key={master.key}><span>{enabled ? '已开启' : '已暂停'}</span><Toggle label={`${master.displayName}总开关`} checked={enabled} disabled={disabled} onChange={(value) => onChange(updateSetting(config, settingKey(master, 'PROFILE', account), value ? '1' : '0'))}/></div></div>
     <div className="profile-grid">{profiles.map((module) => <ProfileSection key={`${account}-${module.name}`} module={module} config={config} onChange={onChange} account={account} disabled={disabled || !enabled} search={search}/>)}</div>
   </>;
 }
@@ -178,7 +178,7 @@ function Accounts({ config, onChange, disabled, onMessage, search, active = true
   return <>
     <Card title="管理账号" accent="teal" icon="users" help="每个账号都有独立的主世界与夜世界设置。调整账号数量不会删除隐藏账号的已有配置。">
       <div className="account-tools">
-        <label className="count-input"><span>{byKey.account_count.displayName}</span><input type="number" min="1" max="10000" step="1" value={countDraft} disabled={disabled} onChange={(event) => setCountDraft(event.target.value)}/></label>
+        <label className="count-input" data-config-key="account_count"><span>{byKey.account_count.displayName}</span><input type="number" min="1" max="10000" step="1" value={countDraft} disabled={disabled} onChange={(event) => setCountDraft(event.target.value)}/></label>
         <button type="button" className="secondary" aria-label="更新数量" disabled={disabled || !Number.isInteger(Number(countDraft)) || Number(countDraft) < 1 || Number(countDraft) > 10000 || Number(countDraft) === count} onClick={() => onChange(normalizeConfig({ ...config, account_count: countDraft }, schema))}>更新</button>
         <div className="button-group"><button type="button" className="text-button" disabled={disabled} onClick={() => selectAll(false)}>全部开启</button><button type="button" className="text-button" disabled={disabled} onClick={() => selectAll(true)}>反选</button></div>
       </div>
