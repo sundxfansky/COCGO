@@ -24,7 +24,7 @@ data class Resources(
  * Recognizes resources from the game screen.
  *
  * - When [isOpponent] is false (default), reads from the own-base area (1050, 26, 1245, 201).
- * - When [isOpponent] is true, reads from the opponent's area (50, 98, 293, 209).
+ * - The current CN opponent UI uses individually verified rows. Legacy layouts use sorted text boxes.
  *
  * Resource identification logic:
  * - Smallest Y axis position is Gold.
@@ -57,9 +57,11 @@ suspend fun recognizeResourcesOrNull(isOpponent: Boolean = false): Resources? {
             left, top, right, bottom, useChinese = false, threshold = if (isOpponent) 150 else 240
         ).filter { line -> line.text.any { it.isDigit() } }
 
-    if (!isOpponent) {
+    if (!isOpponent || InGamesVars.currentGameVersion == GameVersion.CN) {
         val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return null
-        if (InGamesVars.currentGameVersion == GameVersion.CN) return villageResources(frame)
+        if (InGamesVars.currentGameVersion == GameVersion.CN) {
+            return if (isOpponent) opponentCounters(frame) else villageResources(frame)
+        }
     }
     val results = if (!isOpponent) {
         readCounters(990, 20, 1270, 190)
