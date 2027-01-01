@@ -92,7 +92,21 @@ private fun readAmount(f: CaptureResult, top: Int): Int? {
     return a ?: b
 }
 
-// Reject truncated, merged or ambiguous digits and malformed groups. Never
+// Two glyphs can occupy adjacent columns without touching (e.g. the 7 and
+// 4 in 503 474). Only split a wide run at a unique disconnected seam. Both
+// pieces must pass the normal digit classifier with its original margins.
+private fun splitPair(columns: IntArray, start: Int, end: Int): Int? {
+    if (end - start !in 16..30) return null
+    val seam = (start + 4..end - 4).singleOrNull { x ->
+        val prev = columns[x - 1]
+        (prev or (prev shl 1) or (prev ushr 1)) and columns[x] == 0
+    } ?: return null
+    val a = digit(columns, start, seam - start) ?: return null
+    val b = digit(columns, seam, end - seam) ?: return null
+    return a * 10 + b
+}
+
+// Reject truncated, connected or ambiguous digits and malformed groups. Never
 // shift values between currencies or replace a failed read with zero.
 internal fun groupedAmount(columns: IntArray): Int? {
     if (columns.size != 141) return null
@@ -113,8 +127,16 @@ internal fun groupedAmount(columns: IntArray): Int? {
         }
         val left = x
         while (ink(x)) x++
-        if (x == columns.size || ++group > 3 || ++count > 7 || (count > 1 && value == 0)) return null
-        value = value * 10 + (digit(columns, left, x - left) ?: return null)
+        val pair = x - left > 15
+        val size = if (pair) 2 else 1
+        if (x == columns.size || group + size > 3 || count + size > 7 || (count > 0 && value == 0)) return null
+        if (pair) {
+            val digits = splitPair(columns, left, x) ?: return null
+            if (count == 0 && digits < 10) return null
+            value = value * 100 + digits
+        } else value = value * 10 + (digit(columns, left, x - left) ?: return null)
+        count += size
+        group += size
     }
     return value.takeIf { count > 0 && (group == count || group == 3) }
 }
