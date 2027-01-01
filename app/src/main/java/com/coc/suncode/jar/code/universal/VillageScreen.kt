@@ -10,7 +10,7 @@ import kotlin.math.abs
 
 /** A popup can leave the worker and hammer visible. Classify the overlay before trusting either. */
 internal enum class VillageScreen(val base: BaseType? = null) {
-    INVALID, LOADING, DIALOG, WELCOME, STAR_BONUS, BUILDINGS, RESEARCH, EQUIPMENT, PETS, PANEL,
+    INVALID, LOADING, DIALOG, WELCOME, SKIN_PROMO, STAR_BONUS, BUILDINGS, RESEARCH, EQUIPMENT, PETS, PANEL,
     PROFILE, SETTINGS, MORE_SETTINGS, ARMY, GOLD_INFO, ELIXIR_INFO, DARK_INFO, BATTLE, FIND_MATCH, UNKNOWN,
     ARMY_EDITOR, ARMY_CONFIRM, TROOP_DRAWER, SETTLEMENT, REWARD, HOME, MAIN(BaseType.Main), BUILDER(BaseType.Builder);
 
@@ -19,7 +19,8 @@ internal enum class VillageScreen(val base: BaseType? = null) {
     val settingsWindow get() = this == PROFILE || this == SETTINGS || this == MORE_SETTINGS
     val resourceInfo get() = this == GOLD_INFO || this == ELIXIR_INFO || this == DARK_INFO
     val earnedReward get() = this == STAR_BONUS || this == REWARD
-    val canDismiss get() = panel || settingsWindow || resourceInfo || this == FIND_MATCH || this == WELCOME || earnedReward
+    val launchOverlay get() = this == SKIN_PROMO || this == WELCOME || earnedReward
+    val canDismiss get() = panel || settingsWindow || resourceInfo || this == FIND_MATCH || launchOverlay
 }
 
 // All coordinates in this recognizer are for the 1280×720 game viewport, outside the launcher.
@@ -152,9 +153,28 @@ internal fun starBonus(f: CaptureResult): Boolean = validVillageFrame(f) && with
         near(561, 545, 0xbeea8c) && near(712, 550, 0xbae886) && near(716, 580, 0x8bd43a)
 }
 
+// The CN skin promotion first paints a dark scrim over the village. The
+// scrim alone is a wait state, never permission to tap a corner.
+internal fun dimmedVillage(f: CaptureResult) = validVillageFrame(f) && with(f) {
+    near(25, 597, 0x322803, 4) && near(45, 636, 0x33302a, 4) &&
+        near(1155, 590, 0x322903, 4) && near(1190, 626, 0x23272c, 5) &&
+        near(1244, 45, 0x332803, 4) && near(1249, 84, 0x331833, 5) &&
+        near(1078, 187, 0x333333, 4) && near(1078, 239, 0x333333, 4)
+}
+
+internal fun skinPromo(f: CaptureResult) = validVillageFrame(f) && with(f) {
+    near(1082, 72, 0xa96336) && near(1091, 61, 0xfbfaf7) &&
+        near(1125, 92, 0xf0eeec) && near(1107, 76, 0xffffff) &&
+        near(1117, 67, 0xa67047) && near(1106, 102, 0xc58239) &&
+        near(636, 216, 0x23f0fe) && near(646, 531, 0x23f0fe) &&
+        near(624, 312, 0x22effe) && near(1063, 377, 0x6bddb4) &&
+        near(234, 462, 0x3c356f) && near(734, 594, 0x243e7d)
+}
+
 internal suspend fun villageOverlay(f: CaptureResult): VillageScreen? {
     if (!validVillageFrame(f)) return VillageScreen.INVALID
     if (loadingFrame(f)) return VillageScreen.LOADING
+    if (skinPromo(f)) return VillageScreen.SKIN_PROMO
     if (starBonus(f)) return VillageScreen.STAR_BONUS
     if (troopDrawer(f)) return VillageScreen.TROOP_DRAWER
     if (hasArmyHeader(f)) return if (hasArmyConfirm(f)) VillageScreen.ARMY_CONFIRM else VillageScreen.ARMY_EDITOR
@@ -194,6 +214,7 @@ internal suspend fun villageOverlay(f: CaptureResult): VillageScreen? {
     if (findMultiColors(VillageControls.profileTabs, byteBuffer = f, increment = 1) != null) return VillageScreen.PROFILE
     if (findMultiColors(VillageControls.editArmy, byteBuffer = f, increment = 1) != null) return VillageScreen.ARMY
     resourceInfo(f)?.let { if (hasHomeMarkers(f)) return it }
+    if (dimmedVillage(f)) return VillageScreen.LOADING
     return null
 }
 

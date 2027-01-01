@@ -133,9 +133,9 @@ class SingleFeatureTest {
             snap("before", frame)
             // A WebView test can briefly background a loading game. Do not
             // terminate that process or send input based on the splash screen.
-            if (loadingFrame(frame)) {
+            if (villageScreen(frame) == VillageScreen.LOADING) {
                 withTimeout(40_000) {
-                    while (loadingFrame(frame)) {
+                    while (villageScreen(frame) == VillageScreen.LOADING) {
                         delay(550)
                         check(gamePid() == old)
                         frame = capture()
@@ -144,7 +144,7 @@ class SingleFeatureTest {
                 snap("resumed", frame)
             }
             // Recover the original live popup before any restart can hide it.
-            if (villageScreen(frame).earnedReward) {
+            if (villageScreen(frame).launchOverlay) {
                 val deadline = SystemClock.elapsedRealtime() + 60_000
                 var last: EntryPopup? = null
                 var stable = 0
@@ -152,7 +152,7 @@ class SingleFeatureTest {
                     val current = capture()
                     val scene = villageScreen(current)
                     stable = if (scene == VillageScreen.MAIN) stable + 1 else 0
-                    if (scene.earnedReward) {
+                    if (scene.launchOverlay) {
                         val popup = requireNotNull(overlayPopup(current, scene))
                         if (popup != last) {
                             snap(popup.action, current)
@@ -163,7 +163,7 @@ class SingleFeatureTest {
                     }
                     delay(420)
                 }
-                check(stable == 3 && snap("bonus_recovered") == VillageScreen.MAIN)
+                check(stable == 3 && snap("overlay_recovered") == VillageScreen.MAIN)
             } else check(safeToRestart(frame))
             delay(250)
             check(safeToRestart(capture()) && old == gamePid() && isGameAtFront())
@@ -206,8 +206,11 @@ class SingleFeatureTest {
                     last = null
                     continue
                 }
-                if ((screen == VillageScreen.WELCOME || screen.earnedReward) && screen == last) {
+                if (screen.launchOverlay && screen == last) {
+                    val popup = requireNotNull(overlayPopup(frame, screen))
+                    snap(popup.action, frame)
                     check(dismissVillageOverlay(screen, SystemClock.elapsedRealtime() + 8_000))
+                    note("stage=recover action=${popup.action} count=${popup.marker.coerceAtLeast(0)}")
                 }
                 check(screen != VillageScreen.BATTLE)
                 stable = if (screen.base == null) 0 else if (screen == last) stable + 1 else 1

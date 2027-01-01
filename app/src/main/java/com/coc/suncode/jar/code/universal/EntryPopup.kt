@@ -63,6 +63,10 @@ internal suspend fun overlayPopup(frame: CaptureResult, screen: VillageScreen): 
             single("close_info", point, base)
         }
         screen.settingsWindow && hasSettingsClose(frame) -> single("close_settings", EntryPoint(1119, 60))
+        screen == VillageScreen.SKIN_PROMO -> {
+            if (InGamesVars.currentGameVersion != GameVersion.CN || !skinPromo(frame)) return null
+            single("close_skin_promo", EntryPoint(1107, 76, 850))
+        }
         screen == VillageScreen.WELCOME -> single("dismiss", EntryPoint(652, 601, 650))
         screen.panel -> {
             val close = findMultiColors(MyColors.NewUpgradeList, byteBuffer = frame, increment = 1) ?: return null

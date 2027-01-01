@@ -21,6 +21,31 @@ import org.junit.Test
 import java.nio.ByteBuffer
 
 class VillageScreenPolicyTest {
+    @Test fun promotionRequiresArtworkAndAnIntactCloseButton() {
+        val data = ByteBuffer.allocate(5120 * 720)
+        val frame = CaptureResult(data, 1280, 720, 4, 5120)
+        fun paint(x: Int, y: Int, color: Int) {
+            repeat(3) { data.put(y * 5120 + 4 * x + it, (color shr (16 - 8 * it)).toByte()) }
+        }
+        paint(1082, 72, 0xa96336)
+        paint(1091, 61, 0xfbfaf7)
+        paint(1125, 92, 0xf0eeec)
+        paint(1107, 76, 0xffffff)
+        paint(1117, 67, 0xa67047)
+        paint(1106, 102, 0xc58239)
+        assertFalse(skinPromo(frame))
+        paint(636, 216, 0x23f0fe)
+        paint(646, 531, 0x23f0fe)
+        paint(624, 312, 0x22effe)
+        paint(1063, 377, 0x6bddb4)
+        paint(234, 462, 0x3c356f)
+        paint(734, 594, 0x243e7d)
+        assertTrue(skinPromo(frame))
+        paint(1107, 76, 0)
+        assertFalse(skinPromo(frame))
+        assertFalse(VillageScreen.LOADING.canDismiss)
+    }
+
     @Test fun fadingResultButtonDoesNotAuthorizeReturn() {
         val stride = 5184
         val data = ByteBuffer.allocate(stride * 720)
