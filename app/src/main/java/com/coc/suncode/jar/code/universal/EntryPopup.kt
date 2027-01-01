@@ -1,6 +1,7 @@
 package com.coc.suncode.jar.code.universal
 
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager.CaptureResult
+import com.coc.suncode.core.data.database.GlobalVars
 import com.coc.suncode.jar.code.colorschema.ColorSchema
 import com.coc.suncode.jar.code.colorschema.MyColors
 import com.coc.suncode.jar.code.universal.buildings.BaseType
@@ -40,6 +41,19 @@ internal suspend fun overlayPopup(frame: CaptureResult, screen: VillageScreen): 
     fun single(action: String, point: EntryPoint, base: BaseType? = null) =
         EntryPopup(screen, action, listOf(point), base)
     return when {
+        screen.earnedReward -> {
+            if (GlobalVars.isSwitchingAccount || !GlobalVars.isPlaying.value ||
+                InGamesVars.currentGameVersion != GameVersion.CN) return null
+            if (screen == VillageScreen.STAR_BONUS) {
+                if (!starBonus(frame)) return null
+                return single("star_bonus", EntryPoint(644, 564, 950), BaseType.Main)
+            }
+            // The remaining attempts are part of the identity rechecked before each tap.
+            val reward = rewardStep(frame) ?: return null
+            val button = reward.screen
+            EntryPopup(screen, "reward_" + button.name.lowercase(),
+                listOf(EntryPoint(button.x, button.y, 1350)), BaseType.Main, reward.left)
+        }
         screen == VillageScreen.FIND_MATCH -> single("close_search_panel", EntryPoint(1090, 130))
         screen.resourceInfo -> {
             val base = baseOnFrame(frame) ?: return null

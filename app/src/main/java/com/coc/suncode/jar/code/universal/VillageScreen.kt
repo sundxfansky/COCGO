@@ -10,15 +10,16 @@ import kotlin.math.abs
 
 /** A popup can leave the worker and hammer visible. Classify the overlay before trusting either. */
 internal enum class VillageScreen(val base: BaseType? = null) {
-    INVALID, LOADING, DIALOG, WELCOME, BUILDINGS, RESEARCH, EQUIPMENT, PETS, PANEL,
+    INVALID, LOADING, DIALOG, WELCOME, STAR_BONUS, BUILDINGS, RESEARCH, EQUIPMENT, PETS, PANEL,
     PROFILE, SETTINGS, MORE_SETTINGS, ARMY, GOLD_INFO, ELIXIR_INFO, DARK_INFO, BATTLE, FIND_MATCH, UNKNOWN,
-    HOME, MAIN(BaseType.Main), BUILDER(BaseType.Builder);
+    ARMY_EDITOR, ARMY_CONFIRM, TROOP_DRAWER, SETTLEMENT, REWARD, HOME, MAIN(BaseType.Main), BUILDER(BaseType.Builder);
 
     val home get() = base != null || this == HOME
     val panel get() = this == BUILDINGS || this == RESEARCH || this == EQUIPMENT || this == PETS
     val settingsWindow get() = this == PROFILE || this == SETTINGS || this == MORE_SETTINGS
     val resourceInfo get() = this == GOLD_INFO || this == ELIXIR_INFO || this == DARK_INFO
-    val canDismiss get() = panel || settingsWindow || resourceInfo || this == FIND_MATCH || this == WELCOME
+    val earnedReward get() = this == STAR_BONUS || this == REWARD
+    val canDismiss get() = panel || settingsWindow || resourceInfo || this == FIND_MATCH || this == WELCOME || earnedReward
 }
 
 // All coordinates in this recognizer are for the 1280×720 game viewport, outside the launcher.
@@ -26,7 +27,7 @@ internal fun validVillageFrame(f: CaptureResult): Boolean =
     f.width == 1280 && f.height == 720 && f.pixelStride == 4 &&
         f.rowStride >= 4 * f.width && f.buffer.limit() >= (f.height - 1L) * f.rowStride + f.width * 4L
 
-private fun CaptureResult.near(x: Int, y: Int, color: Int, tolerance: Int = 18): Boolean {
+internal fun CaptureResult.near(x: Int, y: Int, color: Int, tolerance: Int = 18): Boolean {
     val start = y * rowStride + x * pixelStride
     return (0..2).all { channel ->
         val actual = buffer.get(start + channel).toInt() and 255
@@ -35,14 +36,17 @@ private fun CaptureResult.near(x: Int, y: Int, color: Int, tolerance: Int = 18):
 }
 
 // The checked map and the builder axes share the same yellow frame. Require both the
-// parchment and the green check, as well as the main village without an overlay.
+// parchment and either the green check or the red banner, as well as the main village without an overlay.
 internal fun checkedMainMap(f: CaptureResult, screen: VillageScreen): Boolean =
     screen == VillageScreen.MAIN && validVillageFrame(f) &&
         f.near(25, 597, 0xfccb0d) && f.near(31, 639, 0xffd01d) &&
         f.near(125, 594, 0xfacb0d) && f.near(142, 678, 0xfcba0f) &&
         f.near(40, 691, 0xfcb60f) && f.near(131, 691, 0xfcb60f) &&
         f.near(45, 636, 0xfcf0d3) && f.near(58, 636, 0xfff6db) &&
-        f.near(87, 626, 0x91d436) && f.near(91, 615, 0xaae250) &&
+        ((f.near(87, 626, 0x91d436) && f.near(91, 615, 0xaae250)) ||
+            (f.near(80, 597, 0xffdb42) && f.near(80, 610, 0xbc4e26) &&
+                f.near(91, 615, 0xf36337) && f.near(87, 626, 0xffc230) &&
+                f.near(90, 633, 0x9e3e20) && f.near(75, 631, 0x963c22))) &&
         f.near(97, 651, 0xf9ebca) && f.near(111, 639, 0xf6eacd)
 
 // This is only a hint for OCR. A flat dark background is never enough to authorize a tap.
@@ -124,6 +128,11 @@ internal fun resourceInfo(f: CaptureResult): VillageScreen? {
 // not a home page, tutorial, or a confirmation dialog.
 internal fun loadingFrame(f: CaptureResult): Boolean {
     if (!validVillageFrame(f)) return false
+    // Faded scout buttons behind the returning clouds are never actionable.
+    if (f.near(25, 525, 0xefced1, 20) && f.near(37, 551, 0xe4bdbf, 20) &&
+        f.near(143, 530, 0xf5cfd1, 20) && f.near(153, 548, 0xe7b6b8, 20) &&
+        f.near(1144, 482, 0xece1c1, 20) && f.near(1258, 505, 0xf2ecd6, 20) &&
+        f.near(1164, 554, 0xecd0bd, 20) && f.near(1229, 548, 0xebd6cb, 20)) return true
     if (f.near(592, 82, 0xc4becf) && f.near(736, 195, 0x8888a5) &&
         f.near(740, 373, 0x29214d) && f.near(1020, 292, 0xa9aee0) &&
         f.near(985, 54, 0x2d3a56) && f.near(1175, 18, 0x2e3747)) return true
@@ -132,9 +141,34 @@ internal fun loadingFrame(f: CaptureResult): Boolean {
     }
 }
 
+// The already-earned CN star bonus arrives after the first home frames. Match the
+// five stars, all six currency icons, the wooden border and the single gift button.
+internal fun starBonus(f: CaptureResult): Boolean = validVillageFrame(f) && with(f) {
+    near(218, 213, 0x935b1f) && near(1063, 226, 0xf8d979) &&
+        near(285, 302, 0x654336) && near(968, 303, 0x664436) &&
+        intArrayOf(398, 522, 640, 760, 884).all { near(it, 228, 0xffffff, 12) } &&
+        near(382, 393, 0xffd00d, 30) && near(595, 391, 0xff3fff, 30) && near(799, 391, 0x695570, 30) &&
+        near(453, 485, 0x7fdaf6, 30) && near(603, 485, 0xb25cd4, 30) && near(753, 485, 0xecc00a, 30) &&
+        near(561, 545, 0xbeea8c) && near(712, 550, 0xbae886) && near(716, 580, 0x8bd43a)
+}
+
 internal suspend fun villageOverlay(f: CaptureResult): VillageScreen? {
     if (!validVillageFrame(f)) return VillageScreen.INVALID
     if (loadingFrame(f)) return VillageScreen.LOADING
+    if (starBonus(f)) return VillageScreen.STAR_BONUS
+    if (troopDrawer(f)) return VillageScreen.TROOP_DRAWER
+    if (hasArmyHeader(f)) return if (hasArmyConfirm(f)) VillageScreen.ARMY_CONFIRM else VillageScreen.ARMY_EDITOR
+    when (battlePhase(f)) {
+        Phase.SCOUT, Phase.FIGHT -> return VillageScreen.BATTLE
+        Phase.RESULT -> return VillageScreen.SETTLEMENT
+        Phase.OTHER -> Unit
+    }
+    // During the victory animation the ribbon is already visible but Return
+    // has not appeared. This state only blocks input, never authorizes a tap.
+    if (f.near(402, 203, 0xfac83c) && f.near(519, 222, 0xeace61) &&
+        f.near(757, 220, 0xedce61) && f.near(831, 229, 0x7f3b00) &&
+        f.near(661, 240, 0x873400)) return VillageScreen.SETTLEMENT
+    if (rewardStep(f) != null) return VillageScreen.REWARD
     if (hasIdleDialogBackground(f) || findMultiColors(VillageControls.darkDialog, byteBuffer = f, increment = 1) != null) {
         return VillageScreen.DIALOG
     }
