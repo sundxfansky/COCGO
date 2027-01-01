@@ -1,5 +1,6 @@
 package com.coc.suncode.jar.code.mainbase.attack
 
+import com.coc.suncode.jar.code.universal.hasArmyConfirm
 import com.coc.suncode.jar.code.mainbase.others.mainBaseDeployTroops
 import com.coc.suncode.jar.code.universal.GameVersion
 import com.coc.suncode.jar.code.universal.villageScreen
@@ -10,6 +11,8 @@ import com.coc.suncode.jar.code.universal.BattleRoute
 import com.coc.suncode.jar.code.universal.sameBattleTarget
 import com.coc.suncode.jar.code.universal.readOpponentLoot
 import android.os.SystemClock
+import android.graphics.Point
+import kotlin.coroutines.coroutineContext
 import com.coc.suncode.jar.code.universal.adjustedRequirement
 import com.coc.suncode.core.system.screencapture.ScreenCaptureManager
 import com.coc.suncode.core.util.basic.ShowMessage
@@ -44,6 +47,9 @@ private const val DARK_ELIXIR_FULL_X_THRESHOLD = 1080
 
 suspend fun searchOpponentsAndDeployTroops(): Boolean {
     val gate = BattleAccess(BattleRoute.NORMAL)
+    val trace = coroutineContext[AttackTrace]
+    val cn = InGamesVars.currentGameVersion == GameVersion.CN
+    if (trace != null && (!cn || trace.maxOpponents <= 0)) return false
     if (!gate.present()) return false
 
     var targetGold = getConfigRuntime(Schema.MAIN_BASE_SETTINGS.GOLD_REQUIREMENT.key).toIntOrNull() ?: logAndRestart("${Schema.MAIN_BASE_SETTINGS.GOLD_REQUIREMENT.displayName} 必须是数字，请检查配置")
@@ -88,6 +94,7 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
         }
     }
     val levels = readResourceLevels(BaseType.Main) ?: return false
+    attackEvent("stage=main_search action=resources dynamic=$isDynamicAdjust")
     val goldFull = levels.gold >= 98
     val elixirFull = levels.elixir >= 98
     if (goldFull) targetGold = 0
@@ -108,17 +115,46 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
     if (getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.STOP_BATTLE_AFTER_FULL_RESOURCES.key)) {
         if (goldFull && elixirFull && (darkFull || darkElixirIcon == null)) return false
     }
+    suspend fun consider(res: Resources?, count: Int): Boolean {
+        // Keep the legacy outlier limits for unstructured OCR only. Verified
+        // CN counters can legitimately exceed two million and 12,000 dark.
+        if (isDynamicAdjust && res != null) {
+            targetGold = adjustedRequirement(targetGold, if (cn) res.gold else minOf(res.gold, 2_000_000), count, goldFromMemory)
+            targetElixir = adjustedRequirement(targetElixir, if (cn) res.elixir else minOf(res.elixir, 2_000_000), count, elixirFromMemory)
+            targetDarkElixir = adjustedRequirement(targetDarkElixir, if (cn) res.darkElixir else minOf(res.darkElixir, 12_000), count, darkElixirFromMemory)
+        }
+        val target = Resources(targetGold, targetElixir, targetDarkElixir)
+        val accept = matchesOpponent(target, res, isDynamicAdjust, count)
+        if (res != null) ShowMessage("搜索第 $count 位，对手 ${res.gold} 金、${res.elixir} 水、${res.darkElixir} 黑油\n" +
+            "目标 $targetGold 金、$targetElixir 水、$targetDarkElixir 黑油")
+        val counters = if (res == null) "" else " gold=${res.gold} elixir=${res.elixir} dark=${res.darkElixir}"
+        attackEvent("stage=main_search action=opponent count=$count met=$accept dynamic=$isDynamicAdjust" +
+            "$counters targetGold=$targetGold targetElixir=$targetElixir targetDark=$targetDarkElixir")
+        return accept
+    }
+    suspend fun remember() {
+        if (!isDynamicAdjust) return
+        writeMemory(goldKey, targetGold.toString())
+        writeMemory(elixirKey, targetElixir.toString())
+        writeMemory(darkElixirKey, targetDarkElixir.toString())
+    }
     var searchTimes = 0
     var battleStarted = false
-    // The attack flow has three distinct screens: the attack entry, the army panel,
-    // and the opponent screen. Keep this state so the army-panel confirmation is
-    // clicked once, while the attack button on an opponent screen is only clicked
-    // after resources have been checked.
+    // The legacy search loop and CN confirmation share only the entry steps.
     var searchStarted = false
+    var requestedArmy = false
+    var lastScene: VillageScreen? = null
+    var openedAt = 0L
+    var submitted = 0
+    val limit = trace?.maxOpponents ?: Int.MAX_VALUE
     val deadline = SystemClock.elapsedRealtime() + SEARCH_TIMEOUT_MS
     fun enabled() = gate.enabled() && SystemClock.elapsedRealtime() < deadline
     suspend fun active() = gate.present() && SystemClock.elapsedRealtime() < deadline
-    suspend fun next() = findMultiColorsUntil(schemas = listOf(MyColors.NextOpponent, MyColors.NextOpponent2), duration = 0)
+    suspend fun next(): Point? {
+        val point = findMultiColorsUntil(schemas = listOf(MyColors.NextOpponent, MyColors.NextOpponent2),
+            duration = 0, increment = 1)
+        return point ?: if (cn && searchStarted) findButtonByText(1025, 425, 1278, 590, "下一个") else null
+    }
     suspend fun openArmy() = findButtonByText(MyColors.SearchOpponents, "搜索对手")
         ?: findMultiColors(schema = MyColors.SearchOpponents)
     suspend fun attack(delay: Int) = findButtonByText(MyColors.AttackButton, "进攻")
@@ -127,22 +163,40 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
         if (!active()) return false
         val frame = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return false
         val scene = villageScreen(frame)
+        if (scene != lastScene) {
+            attackEvent("stage=main_search action=observe screen=$scene")
+            lastScene = scene
+        }
+        if (trace != null && openedAt != 0L && SystemClock.elapsedRealtime() - openedAt > 35_000L) {
+            attackEvent("stage=main_search action=timeout")
+            return false
+        }
+        if (cn && requestedArmy && SystemClock.elapsedRealtime() - openedAt > 18_000) {
+            attackEvent("stage=main_search action=stop_unconfirmed_army tapped=false")
+            return false
+        }
+        if (scene == VillageScreen.DIALOG && trace != null) return false
         if (scene == VillageScreen.DIALOG) {
             if (!checkReconnections(deadline) { searchStarted = false }) return false
             continue
         }
-        if (scene != VillageScreen.MAIN && scene != VillageScreen.UNKNOWN && scene != VillageScreen.ARMY) {
+        if (scene != VillageScreen.MAIN && scene != VillageScreen.UNKNOWN && scene != VillageScreen.ARMY &&
+            !(cn && requestedArmy && scene == VillageScreen.ARMY_CONFIRM) &&
+            !(scene == VillageScreen.BATTLE && searchStarted && next() != null)) {
             ShowMessage.record("VillageCheck stage=main_search screen=$scene action=stop")
             return false
         }
         if (scene == VillageScreen.MAIN) {
+            if (trace != null && (submitted > 0 || requestedArmy)) return false
             searchStarted = false
+            requestedArmy = false
             val entry = confirmedArmyEntry(false, ::enabled)
             if (entry == null) {
                 ShowMessage.record("VillageCheck stage=main_search action=stop_unconfirmed_entry")
                 return false
             }
-            ShowMessage.record("VillageCheck stage=main_search action=open_menu stableFrames=2")
+            attackEvent("stage=main_search action=open_menu stableFrames=2")
+            openedAt = SystemClock.elapsedRealtime()
             TouchActions.tap(entry.x, entry.y, delayTime = 500)
             continue
         }
@@ -160,7 +214,7 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
         val villagerSpeaking = findMultiColors(schema = MyColors.SpeakingVillager)
         val setBaseIcon = findMultiColors(schema = MyColors.SetBaseIcon)
         if (villagerSpeaking != null || setBaseIcon != null) {
-            if (!active() || !mainBaseBattleTutorial()) return false
+            if (trace != null || !active() || !mainBaseBattleTutorial()) return false
             continue
         }
         val insufficientGold = findMultiColors(schema = MyColors.InsufficientGold)
@@ -174,6 +228,7 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
             ) != null) return false
         val nextOpponent = next()
         if (nextOpponent != null) {
+            if (cn && !searchStarted) return false
             searchTimes++
             delayWithMultiplier(200)
             val skipResourceCheck = !isDynamicAdjust && targetGold == 0 && targetElixir == 0 && targetDarkElixir == 0
@@ -181,38 +236,14 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
             val res = if (skipResourceCheck) null else readOpponentLoot(
                 ::sameOpponent, { recognizeResourcesOrNull(true) }, { delayWithMultiplier(350) })
             if (!skipResourceCheck && res == null) {
-                ShowMessage.record("VillageCheck stage=main_search action=stop_unconfirmed_loot tapped=false")
+                attackEvent("stage=main_search action=stop_unconfirmed_loot tapped=false")
                 ShowMessage("未确认对手资源或搜索画面已变化，停止本轮搜索")
                 return false
             }
             if (!sameOpponent()) return false
 
-            // Cap recognized resource values to their in-game maximums to filter out OCR misreads
-            val cappedGold = res?.gold?.coerceAtMost(2_000_000) ?: 0
-            val cappedElixir = res?.elixir?.coerceAtMost(2_000_000) ?: 0
-            val cappedDarkElixir = res?.darkElixir?.coerceAtMost(12_000) ?: 0
-
-            // Incrementally update target resource thresholds using a running average.
-            // When restored from memory, the value already encodes past sessions,
-            // so weight it as an existing data point (searchTimes) instead of (searchTimes - 1).
-            if (isDynamicAdjust) {
-                targetGold = adjustedRequirement(targetGold, cappedGold, searchTimes, goldFromMemory)
-                targetElixir = adjustedRequirement(targetElixir, cappedElixir, searchTimes, elixirFromMemory)
-                targetDarkElixir = adjustedRequirement(targetDarkElixir, cappedDarkElixir, searchTimes, darkElixirFromMemory)
-            }
-
-            if (res != null) ShowMessage("账号${InGamesVars.currentAccountNumber}，搜索次数：$searchTimes\n对手资源：\n${res.gold}金, ${res.elixir}水, ${res.darkElixir}黑\n目标资源：\n${targetGold}金, ${targetElixir}水, ${targetDarkElixir}黑")
-
-            val meetsCriteria = matchesOpponent(Resources(targetGold, targetElixir, targetDarkElixir),
-                res, isDynamicAdjust, searchTimes)
-            if (meetsCriteria) {
-                // Persist the final averaged thresholds so the next session can start from this value.
-                if (isDynamicAdjust) {
-                    writeMemory(goldKey, targetGold.toString())
-                    writeMemory(elixirKey, targetElixir.toString())
-                    writeMemory(darkElixirKey, targetDarkElixir.toString())
-                }
-
+            if (consider(res, searchTimes)) {
+                remember()
                 // The global preparation screen can start the battle on the first deployment.
                 if (InGamesVars.currentGameVersion == GameVersion.GLOBAL &&
                     findMultiColorsUntil(schemas = listOf(MyColors.EndBattle, MyColors.EndBattle2), duration = 100) != null
@@ -226,21 +257,20 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
                 // changes colors doesn't break detection; fall back to color matching.
                 val attackButton = attack(2000)
                 if (attackButton == null) {
-                    ShowMessage("账号${InGamesVars.currentAccountNumber}，目标资源符合条件但未找到进攻按钮，继续等待")
+                    attackEvent("stage=main_search action=missing_attack")
+                    return false
                 } else {
                     ShowMessage("账号${InGamesVars.currentAccountNumber}，目标资源符合条件，点击进攻")
                     if (!sameBattleTarget(attackButton, ::active) { attack(0) } || !sameOpponent()) return false
                     TouchActions.tap(attackButton.x, attackButton.y, delayTime = 500)
+                    attackEvent("stage=main_deploy action=deploy_check")
                     val battlePage = findButtonByText(MyColors.EndBattle, "结束战斗")
                         ?: findMultiColorsUntil(
                             schemas = listOf(MyColors.EndBattle, MyColors.EndBattle2),
                             duration = 5000,
                             increment = 1
                         )
-                    battleStarted = deployConfirmed(battlePage != null, ::enabled, ::active) {
-                        ShowMessage("已确认战斗界面，开始下兵")
-                        mainBaseDeployTroops()
-                    }
+                    battleStarted = deployConfirmed(battlePage != null, ::enabled, ::active, ::mainBaseDeployTroops)
                     if (!battleStarted) {
                         ShowMessage.record("VillageCheck stage=main_deploy action=blocked")
                         ShowMessage("战斗画面、前台或进攻开关未确认，已停止下兵")
@@ -249,25 +279,57 @@ suspend fun searchOpponentsAndDeployTroops(): Boolean {
                     break
                 }
             } else {
+                if (submitted >= limit) {
+                    attackEvent("stage=main_search action=budget count=$submitted")
+                    return false
+                }
                 if (!sameOpponent()) return false
+                submitted++
+                openedAt = SystemClock.elapsedRealtime()
+                attackEvent("stage=main_search action=next count=$submitted")
                 ShowMessage("账号${InGamesVars.currentAccountNumber}，目标资源不足，点击下一位")
                 TouchActions.tap(nextOpponent.x, nextOpponent.y, delayTime = 2000)
             }
         } else if (!searchStarted) {
             // SearchOpponents opens the army panel; the green AttackButton on that
             // panel is the confirmation that actually starts opponent matching.
-            val searchOpponents = openArmy()
+            val searchOpponents = if (cn && scene != VillageScreen.ARMY) null else openArmy()
             if (searchOpponents != null) {
+                if (cn && (requestedArmy || searchOpponents.x !in 55..337 || searchOpponents.y !in 480..578)) return false
                 if (!sameBattleTarget(searchOpponents, ::active, ::openArmy)) return false
                 ShowMessage("账号${InGamesVars.currentAccountNumber}，打开军队面板")
-                TouchActions.tap(searchOpponents.x, searchOpponents.y, delayTime = 500)
+                requestedArmy = true
+                openedAt = SystemClock.elapsedRealtime()
+                attackEvent("stage=main_search action=menu")
+                TouchActions.tap(searchOpponents.x, searchOpponents.y, delayTime = 700)
             } else {
-                val attackButton = attack(1000)
+                // The brown editor button has the same OCR label as the green confirmation.
+                // A payment must follow the ordinary search entry and a fresh confirmation, once.
+                suspend fun confirmation(): Point? {
+                    if (!cn) return attack(1000)
+                    if (!requestedArmy || submitted >= limit) return null
+                    val panel = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: return null
+                    if (!hasArmyConfirm(panel)) return null
+                    val load = armyLoad(panel)
+                    if (load == null || !visibleArmyIcons(panel, load) || (!load.full && (trace != null ||
+                            !getBooleanConfigRuntime(Schema.MAIN_BASE_SETTINGS.MANUAL_TRAINING.key)))) return null
+                    return Point(1140, 643)
+                }
+                val attackButton = confirmation()
                 if (attackButton != null) {
                     // Do not confuse a newly visible opponent's attack button with army confirmation.
-                    if (!sameBattleTarget(attackButton, ::active) { attack(0) } || next() != null || !active()) return false
+                    attackEvent("stage=main_search action=confirm_army")
+                    if (next() != null || !sameBattleTarget(attackButton, ::active, ::confirmation)) return false
+                    submitted++
+                    openedAt = SystemClock.elapsedRealtime()
                     ShowMessage("账号${InGamesVars.currentAccountNumber}，已点击军队面板进攻，开始搜索")
                     TouchActions.tap(attackButton.x, attackButton.y, delayTime = 500)
+                    if (cn) {
+                        val started = scoutAndDeploy(gate, deadline, limit, trace?.exitOnly == true,
+                            darkElixirIcon != null || targetDarkElixir > 0, ::consider)
+                        if (started) remember()
+                        return started
+                    }
                     searchStarted = true
                 }
             }

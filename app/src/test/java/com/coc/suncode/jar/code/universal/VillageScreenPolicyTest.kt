@@ -8,7 +8,11 @@ import com.coc.suncode.jar.code.universal.buildings.sideRowPrice
 import com.coc.suncode.jar.code.universal.buildings.DetectedBuilding
 import com.coc.suncode.jar.code.universal.buildings.sameBuildingPage
 import com.coc.suncode.jar.code.universal.buildings.sideBuildingName
+import com.coc.suncode.jar.code.universal.smalltools.safePortalPoint
+import com.coc.suncode.jar.code.universal.smalltools.portalY
 import com.coc.suncode.jar.code.universal.smalltools.VillageMove
+import com.coc.suncode.jar.code.mainbase.attack.parseCapacity
+import com.coc.suncode.jar.code.mainbase.attack.portraitTexture
 import com.coc.suncode.jar.code.universal.smalltools.villageMove
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +21,87 @@ import org.junit.Test
 import java.nio.ByteBuffer
 
 class VillageScreenPolicyTest {
+    @Test fun bonusNeedsStarsCurrenciesAndTheGiftButton() {
+        val stride = 5184
+        val data = ByteBuffer.allocate(stride * 720)
+        val f = CaptureResult(data, 1280, 720, 4, stride)
+        fun paint(x: Int, y: Int, color: Int) {
+            repeat(3) { data.put(y * stride + 4 * x + it, (color shr (16 - 8 * it)).toByte()) }
+        }
+        paint(561, 545, 0xbeea8c)
+        paint(712, 550, 0xbae886)
+        paint(716, 580, 0x8bd43a)
+        assertFalse(starBonus(f))
+        paint(218, 213, 0x935b1f)
+        paint(1063, 226, 0xf8d979)
+        paint(285, 302, 0x654336)
+        paint(968, 303, 0x664436)
+        for (x in intArrayOf(398, 522, 640, 760, 884)) paint(x, 228, 0xffffff)
+        assertFalse(starBonus(f))
+        paint(382, 393, 0xffd00d)
+        paint(595, 391, 0xff3fff)
+        paint(799, 391, 0x695570)
+        paint(453, 485, 0x7fdaf6)
+        paint(603, 485, 0xb25cd4)
+        paint(753, 485, 0xecc00a)
+        assertTrue(starBonus(f))
+        paint(640, 228, 0)
+        assertFalse(starBonus(f))
+        paint(640, 228, 0xffffff)
+        paint(716, 580, 0)
+        assertFalse(starBonus(f))
+        data.limit(stride * 719)
+        assertFalse(starBonus(f))
+    }
+
+    @Test fun boatBehindTheCurrencyHudIsNeverTappable() {
+        assertFalse(safePortalPoint(1152, 177))
+        assertEquals(223, portalY(1152, 189, true))
+        assertEquals(251, portalY(1154, 217, true))
+        assertEquals(null, portalY(1152, 120, true))
+        assertEquals(30, portalY(935, 42, true))
+        assertEquals(484, portalY(352, 464, false))
+        assertFalse(safePortalPoint(1075, 138))
+        assertFalse(safePortalPoint(1210, 376))
+        assertFalse(safePortalPoint(990, 35))
+        assertTrue(safePortalPoint(935, 30))
+        assertTrue(safePortalPoint(958, 60))
+        assertTrue(safePortalPoint(352, 484))
+        assertTrue(safePortalPoint(903, 247))
+    }
+
+    @Test fun capacitiesNeedBothNumbersAndValidBounds() {
+        assertTrue(parseCapacity("352/352", 600)?.full == true)
+        assertTrue(parseCapacity(" 10 / 11 ", 30)?.full == false)
+        assertTrue(parseCapacity("0/3", 9)?.full == false)
+        for (bad in listOf("0/0", "33/32", "12", "3|3", "/3", "01/01", "3/3x", "11/11")) {
+            assertEquals(null, parseCapacity(bad, 9))
+        }
+    }
+
+    @Test fun greyRenderedTroopPortraitSurvivesButAUniformTileFails() {
+        val stride = 1280 * 4
+        fun image(rendered: Boolean): CaptureResult {
+            val data = ByteBuffer.allocate(stride * 720)
+            for (offset in 0 until stride * 720 step 4) {
+                data.put(offset, 50)
+                data.put(offset + 1, 50)
+                data.put(offset + 2, 50)
+                data.put(offset + 3, 255.toByte())
+            }
+            if (rendered) for (y in 0 until 46) for (x in 0 until 64) {
+                val shade = if ((x / 4 + y / 4) % 2 == 0) 32 else 168
+                val offset = y * stride + 4 * x
+                data.put(offset, shade.toByte())
+                data.put(offset + 1, shade.toByte())
+                data.put(offset + 2, shade.toByte())
+            }
+            return CaptureResult(data, 1280, 720, 4, stride)
+        }
+        assertTrue(portraitTexture(image(true), 0, 0, 20))
+        assertFalse(portraitTexture(image(false), 0, 0, 12))
+    }
+
     @Test fun checkedMapRejectsAxesOverlaysAndTruncatedFrames() {
         val stride = 5184
         val data = ByteBuffer.allocate(stride * 720)
@@ -42,6 +127,15 @@ class VillageScreenPolicyTest {
         }
         paint(87, 626, 0x8b6a46)
         assertFalse(checkedMainMap(frame, VillageScreen.MAIN))
+        paint(80, 597, 0xffdb42)
+        paint(80, 610, 0xbc4e26)
+        paint(91, 615, 0xf36337)
+        paint(87, 626, 0xffc230)
+        paint(90, 633, 0x9e3e20)
+        paint(75, 631, 0x963c22)
+        for (scene in VillageScreen.entries) {
+            assertEquals(scene == VillageScreen.MAIN, checkedMainMap(frame, scene))
+        }
         data.limit(64)
         assertFalse(checkedMainMap(frame, VillageScreen.MAIN))
     }
