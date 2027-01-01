@@ -13,6 +13,20 @@ object VillageControls {
         168, 254, 820, 599, "EAFFFF",
         "-8|4|383AB5,8|4|3E49A5,12|8|E2F9FC,4|16|B7D5F6,8|16|BEDEF8,12|16|3941AD,20|16|E7FFFF,24|16|4348AD,16|20|7B90D4,20|20|DEFFFF,24|20|3E43AF", 0, 0.85
     )
+    // The camera can settle at a smaller zoom after a cold launch. Four diagonal
+    // red bands separated by cream stay visible even when the boat bobs in the water.
+    val sailToBuilderSmall = ColorSchema.parse(
+        168, 254, 820, 599, "D5F6FF",
+        "-7|0|3639B6,4|1|4148B7,0|4|D4F6FF,4|4|3F43B9,11|4|D3F2FF,4|8|383EB7,12|8|DFFBFF," +
+            "16|8|4449B8,0|12|3236A8,8|12|BAD8F1,16|12|4045B6,20|12|DFFFFF,8|16|BCDEF5," +
+            "12|16|363AAC,20|16|DEFFFF,28|16|4147B6,12|20|3236A5,20|20|CEEFEE,24|20|393CAA", 0, 0.78
+    )
+    val sailToMainSettled = ColorSchema.parse(
+        600, 0, 1246, 510, "899AA3",
+        "-8|0|27246F,4|0|2C2C77,8|0|2F2F7C,12|0|92A3A6,16|0|8C9DA6,-8|4|232369,4|4|292975," +
+            "16|4|91A3A7,20|4|2D307A,0|8|292B79,4|8|2A2C7B,12|8|82949F,20|8|303287," +
+            "28|8|94A0AC,4|16|2C2D94,12|16|A8C7DF,16|16|2F3298,20|16|31359E,24|16|BCDDE4,32|16|363898", 0, 0.8
+    )
     val sailToMain = ColorSchema.parse(
         600, 0, 1246, 510, "95AAAE",
         "-7|0|292678,9|0|313184,5|8|2B2D88,15|8|9DB7BF,20|9|32358B,11|16|90AFC4,18|17|2B2E8C,25|18|A5C0CB,32|21|2B3088,15|23|262B86,23|24|9DBDD1", 0, 0.85

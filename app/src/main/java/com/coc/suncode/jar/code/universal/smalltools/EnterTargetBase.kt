@@ -19,6 +19,7 @@ import com.coc.suncode.jar.code.colorschema.ColorSchema
 import com.coc.suncode.jar.code.colorschema.VillageControls
 import com.coc.suncode.jar.code.universal.tutorial.AllTutorials
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 
 // Pure navigation policy should not load Android color resources outside the matcher.
@@ -53,6 +54,23 @@ internal fun villageMove(
     else -> VillageMove.LEGACY
 }
 
+// The builder boat can be visible through the translucent gems and vouchers HUD.
+// Only the map itself may receive a sailing tap, including classic fallback points.
+internal fun safePortalPoint(x: Int, y: Int): Boolean =
+    x in 165..1258 && y in 12..610 &&
+        !(x >= 980 && y <= 221) && !(x >= 1120 && y >= 300) &&
+        !(x < 360 && y < 142) && !(x in 251..737 && y >= 548)
+
+// Prefer the original mast when clear. If only the mast is behind the HUD, use
+// the visible lower sail on the same boat. Never clamp a target onto a nearby UI control.
+internal fun portalY(x: Int, anchorY: Int, toMain: Boolean): Int? {
+    val mast = anchorY + if (toMain) -12 else 20
+    if (safePortalPoint(x, mast)) return mast
+    val lower = anchorY + 34
+    if (toMain && x >= 980 && mast <= 221 && lower in 222..269 && safePortalPoint(x, lower)) return lower
+    return null
+}
+
 // Keep camera control separate from detection: an unsuccessful match is never a positive boat match.
 private suspend fun reframe(target: BaseType, pass: Int) {
     if (target == BaseType.Builder) {
@@ -63,7 +81,7 @@ private suspend fun reframe(target: BaseType, pass: Int) {
     } else {
         TouchActions.swipe(870, 300, 625, 350, delayTime = 500)
     }
-    delayWithMultiplier(350)
+    delayWithMultiplier(850)
 }
 
 // Only classic villages with a positive source-world match may try a legacy portal position.
@@ -101,8 +119,12 @@ private suspend fun navigateVillage(target: BaseType, isCheck: Boolean): Boolean
         }
         val source = screen.base != null && screen.base != target
         val modern = source && findMultiColors(sourceIcon, byteBuffer = frame, increment = 1) != null
-        val boat = if (!source) null else findMultiColors(sail, byteBuffer = frame, increment = 1)
-            ?: if (toMain) null else findMultiColors(VillageControls.sailToBuilderSettled, byteBuffer = frame, increment = 1)
+        suspend fun locate(f: ScreenCaptureManager.CaptureResult) =
+            findMultiColors(sail, byteBuffer = f, increment = 1)
+                ?: if (toMain) findMultiColors(VillageControls.sailToMainSettled, byteBuffer = f, increment = 1)
+                else findMultiColors(VillageControls.sailToBuilderSettled, byteBuffer = f, increment = 1)
+                    ?: findMultiColors(VillageControls.sailToBuilderSmall, byteBuffer = f, increment = 1)
+        val boat = if (source) locate(frame) else null
         val step = villageMove(screen, target, boat != null, modern)
         val trace = "VillageCheck stage=navigation screen=$screen target=$target action=$step"
         if (trace != lastStep) ShowMessage.record(trace)
@@ -148,12 +170,30 @@ private suspend fun navigateVillage(target: BaseType, isCheck: Boolean): Boolean
                     continue
                 }
                 val anchor = requireNotNull(boat)
-                val x = (anchor.x + if (toMain) 16 else 20).coerceIn(1, frame.width - 2)
-                val y = (anchor.y + if (toMain) -12 else 20).coerceIn(1, frame.height - 2)
+                val x = anchor.x + if (toMain) 16 else 20
+                val y = portalY(x, anchor.y, toMain)
+                if (y == null) {
+                    ShowMessage.record("VillageCheck stage=navigation target=$target action=avoid_hud sailX=$x sailY=${anchor.y} tapped=false")
+                    if (!isGameAtFront()) return false
+                    reframe(target, pass++)
+                    continue
+                }
+                delay(180)
+                val fresh = ScreenCaptureManager.capture(asBitmap = false) as? ScreenCaptureManager.CaptureResult ?: continue
+                if (villageScreen(fresh) != screen) continue
+                val confirmed = locate(fresh)
+                if (confirmed == null || abs(anchor.x - confirmed.x) > 9 || abs(anchor.y - confirmed.y) > 9) {
+                    ShowMessage.record("VillageCheck stage=navigation target=$target action=unstable sailX=$x sailY=$y tapped=false")
+                    delay(320)
+                    continue
+                }
+                val newX = confirmed.x + if (toMain) 16 else 20
+                val newY = portalY(newX, confirmed.y, toMain) ?: continue
+                if (abs(y - newY) > 9) continue
                 if (!isGameAtFront() || SystemClock.elapsedRealtime() >= deadline) return false
-                ShowMessage.record("VillageCheck stage=navigation target=$target sailX=$x sailY=$y")
+                ShowMessage.record("VillageCheck stage=navigation target=$target sailX=$newX sailY=$newY stableFrames=2")
                 tappedAt = SystemClock.elapsedRealtime()
-                TouchActions.tap(x, y, isJitter = false, delayTime = 750)
+                TouchActions.tap(newX, newY, isJitter = false, delayTime = 750)
             }
             VillageMove.REFRAME -> {
                 if (!isGameAtFront()) return false
@@ -166,6 +206,7 @@ private suspend fun navigateVillage(target: BaseType, isCheck: Boolean): Boolean
                     index = 0
                 } else {
                     val (x, y) = legacy[index++]
+                    if (!safePortalPoint(x, y)) continue
                     TouchActions.tap(x, y, isJitter = false, delayTime = 400)
                 }
             }
