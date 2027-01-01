@@ -25,12 +25,17 @@ internal fun troopDrawer(f: CaptureResult): Boolean = validVillageFrame(f) && wi
 
 internal enum class ResultButton { HOME, REWARD }
 
+// The banner finishes before the button fades in. A banner alone is read-only.
+internal fun settledRibbon(f: CaptureResult, allowFade: Boolean = false) = validVillageFrame(f) && with(f) {
+    near(351, 230, 0xc28d1f) && near(402, 203, 0xffeb6f) &&
+        near(519, 222, 0xeed577) && near(661, 240, 0xd8aa25) &&
+        ((near(757, 220, 0xecc85f) && near(831, 229, 0xefd66a)) ||
+            (allowFade && near(757, 220, 0xf0d47c) && near(831, 229, 0xfeea70)))
+}
+
 internal fun resultCandidate(f: CaptureResult): ResultButton? {
-    if (!validVillageFrame(f)) return null
+    if (!settledRibbon(f)) return null
     with(f) {
-        if (!near(351, 230, 0xc28d1f) || !near(402, 203, 0xffeb6f) ||
-            !near(519, 222, 0xeed577) || !near(757, 220, 0xecc85f) ||
-            !near(831, 229, 0xefd66a) || !near(661, 240, 0xd8aa25)) return null
         if (near(563, 606, 0xb0e34a) && near(574, 639, 0x6cbb1f) &&
             near(711, 601, 0xddf883) && near(696, 642, 0x6cbb1f) &&
             near(596, 610, 0xd3f371)) return ResultButton.HOME

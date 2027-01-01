@@ -165,6 +165,7 @@ internal suspend fun villageOverlay(f: CaptureResult): VillageScreen? {
     }
     // During the victory animation the ribbon is already visible but Return
     // has not appeared. This state only blocks input, never authorizes a tap.
+    if (settledRibbon(f, allowFade = true)) return VillageScreen.SETTLEMENT
     if (f.near(402, 203, 0xfac83c) && f.near(519, 222, 0xeace61) &&
         f.near(757, 220, 0xedce61) && f.near(831, 229, 0x7f3b00) &&
         f.near(661, 240, 0x873400)) return VillageScreen.SETTLEMENT

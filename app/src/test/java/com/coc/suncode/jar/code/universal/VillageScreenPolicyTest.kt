@@ -21,6 +21,26 @@ import org.junit.Test
 import java.nio.ByteBuffer
 
 class VillageScreenPolicyTest {
+    @Test fun fadingResultButtonDoesNotAuthorizeReturn() {
+        val stride = 5184
+        val data = ByteBuffer.allocate(stride * 720)
+        val f = CaptureResult(data, 1280, 720, 4, stride)
+        fun paint(x: Int, y: Int, color: Int) {
+            repeat(3) { data.put(y * stride + 4 * x + it, (color shr (16 - 8 * it)).toByte()) }
+        }
+        paint(351, 230, 0xbf8c1e)
+        paint(402, 203, 0xffed6e)
+        paint(519, 222, 0xefd474)
+        paint(757, 220, 0xf0d47c)
+        paint(831, 229, 0xfeea70)
+        assertFalse(settledRibbon(f, allowFade = true))
+        paint(661, 240, 0xd8ab25)
+        assertTrue(settledRibbon(f, allowFade = true))
+        assertFalse(settledRibbon(f))
+        assertEquals(null, resultCandidate(f))
+        assertEquals(Phase.OTHER, battlePhase(f))
+    }
+
     @Test fun bonusNeedsStarsCurrenciesAndTheGiftButton() {
         val stride = 5184
         val data = ByteBuffer.allocate(stride * 720)
